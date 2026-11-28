@@ -1,7 +1,7 @@
 import sql from 'mssql';
 import bcrypt from 'bcryptjs';
 import { Category, Product, Order, User, UserRole, Review, SupportMessage, GroupOrder, GroupMember, GroupMemberItem, Coupon } from '@/types';
-import { generateGroupCode, computeGroupOrderStats, MIN_GROUP_MEMBERS, MAX_GROUP_MEMBERS } from '@/lib/groupOrder';
+import { calculateGroupDiscount, generateGroupCode, computeGroupOrderStats, MIN_GROUP_MEMBERS, MAX_GROUP_MEMBERS } from '@/lib/groupOrder';
 import { isOrderLocked, canUserReviewOrder, matchActiveTableByQr } from '@/lib/orderRules';
 
 function parseToppingsField(raw: any): any[] {
@@ -1059,7 +1059,7 @@ export async function createOrder(data: {
           const couponReq = new sql.Request(transaction);
           couponReq.input('couponCode', sql.NVarChar(50), couponCode);
           const couponRes = await couponReq.query(`
-            UPDATE Coupons SET usedCount = ISNULL(usedCount, 0) + 1, updatedAt = GETDATE()
+            UPDATE Coupons SET usedCount = ISNULL(usedCount, 0) + 1
             WHERE UPPER(code) = UPPER(@couponCode)
               AND (usageLimit IS NULL OR ISNULL(usedCount, 0) < usageLimit)
               AND (isActive = 1 OR isActive IS NULL)
@@ -2327,7 +2327,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
       const gReq = pool.request();
       gReq.input('userId', sql.Int, userId);
       const gRes = await gReq.query(`
-        SELECT code, hostUserId, membersData, discountPercentage 
+        SELECT code, hostUserId, membersData 
         FROM GroupOrders 
         WHERE status = 'completed' 
           AND (hostUserId IS NULL OR hostUserId != @userId)
@@ -2345,7 +2345,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
               groupOrderCount++;
               groupCompletedCount++;
               const memSubtotal = (myMem.items || []).reduce((s, it) => s + it.price * it.quantity, 0);
-              const discountPct = row.discountPercentage || 0;
+              const discountPct = calculateGroupDiscount(members.length).percentage;
               const memDiscount = Math.round(memSubtotal * (discountPct / 100));
               groupSpent += Math.max(0, memSubtotal - memDiscount);
             }
@@ -3461,8 +3461,7 @@ export async function createCoupon(data: Coupon): Promise<Coupon> {
         categoryExclusive = @categoryExclusive,
         isOneTimeUse = @isOneTimeUse,
         isActive = @isActive,
-        couponType = @couponType,
-        updatedAt = GETDATE()
+        couponType = @couponType
       OUTPUT INSERTED.id, INSERTED.code, INSERTED.name, INSERTED.description, INSERTED.discountType,
              CAST(INSERTED.discountValue AS BIGINT) AS discountValue,
              CAST(INSERTED.minOrderAmount AS BIGINT) AS minOrderAmount,
