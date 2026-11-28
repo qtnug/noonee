@@ -75,3 +75,44 @@ export function normalizeCartItem(raw: any): CartItem | null {
     itemPrice: calculateItemPrice(product.price, toppings),
   };
 }
+
+function extractToppingLabel(t: unknown): string {
+  if (typeof t === 'string') return t.trim();
+  if (t && typeof t === 'object') {
+    const name = (t as { name?: unknown }).name;
+    if (typeof name === 'string') return name.trim();
+  }
+  return '';
+}
+
+/**
+ * Định dạng danh sách topping từ mảng, chuỗi JSON, hoặc chuỗi thường (an toàn trước chuỗi lỗi)
+ */
+export function formatToppingsText(rawToppings: unknown): string {
+  if (!rawToppings) return '';
+  if (Array.isArray(rawToppings)) {
+    return rawToppings
+      .map(extractToppingLabel)
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (typeof rawToppings === 'string') {
+    const trimmed = rawToppings.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map(extractToppingLabel)
+            .filter(Boolean)
+            .join(', ');
+        }
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+  return '';
+}

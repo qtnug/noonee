@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -34,7 +34,7 @@ function CheckoutContent() {
   const searchParams = useSearchParams();
   const groupCodeParam = searchParams.get('groupCode');
 
-  const { cart, totalPrice, clearCart } = useCart();
+  const { cart, totalPrice, clearCart, isLoaded: isCartLoaded } = useCart();
   const { user, isLoading, getAuthHeader } = useAuth();
   const { currentBranch } = useBranch();
 
@@ -90,16 +90,20 @@ function CheckoutContent() {
       .finally(() => setCouponsLoading(false));
   };
 
-  // Restore coupon if returning from cancelled payment
+  const restoredCouponRef = useRef(false);
+  // Restore coupon if returning from cancelled payment (wait until cart, auth, and group load)
   useEffect(() => {
+    if (restoredCouponRef.current || isLoading || isLoadingGroup || !isCartLoaded) return;
+    if (groupCodeParam && !groupOrder) return;
+    restoredCouponRef.current = true;
     try {
       const restored = localStorage.getItem('noonee_restored_coupon');
       if (restored) {
         localStorage.removeItem('noonee_restored_coupon');
-        setTimeout(() => handleApplyCoupon(restored), 300);
+        setTimeout(() => handleApplyCoupon(restored), 100);
       }
     } catch (e) {}
-  }, []);
+  }, [isLoading, isLoadingGroup, isCartLoaded, groupCodeParam, groupOrder]);
 
   useEffect(() => {
     fetchActiveCoupons();
@@ -882,7 +886,7 @@ function CheckoutContent() {
                             <div key={it.id} className="text-[12px] flex justify-between text-[#555a64]">
                               <div className="pr-2">
                                 <span className="font-medium text-[#181d26]">{it.productName}</span> x{it.quantity}
-                                {it.note && <span className="block text-[11px] text-[#d97706] italic">"{it.note}"</span>}
+                                {it.note && <span className="block text-[11px] text-[#d97706] italic">&ldquo;{it.note}&rdquo;</span>}
                               </div>
                               <span className="shrink-0 font-medium">{formatVND(it.price * it.quantity)}</span>
                             </div>
@@ -914,7 +918,7 @@ function CheckoutContent() {
 
                           {item.note && (
                             <div className="text-[11px] text-amber-800 italic line-clamp-1">
-                              "{item.note}"
+                              &ldquo;{item.note}&rdquo;
                             </div>
                           )}
 

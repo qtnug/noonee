@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserByUsername, createUser } from '@/lib/db';
+import { getUserByUsername, createUser, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { generateToken } from '@/lib/auth';
 
@@ -165,6 +165,12 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error: any) {
     console.error('Register error:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau ít phút.' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi hệ thống trong quá trình đăng ký' }, { status: 500 });
   }
 }

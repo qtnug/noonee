@@ -15,6 +15,7 @@ import {
 } from 'react-icons/ci';
 import { useAuth } from '@/context/AuthContext';
 import AddressAutocompleteInput from '@/components/AddressAutocompleteInput';
+import { sanitizeRedirectPath } from '@/lib/authHelpers';
 
 function LoginContent() {
   const router = useRouter();
@@ -34,18 +35,21 @@ function LoginContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hpBotTrap, setHpBotTrap] = useState('');
 
+  const rawRedirect = searchParams.get('redirect') || searchParams.get('returnUrl') || '';
+  const safeRedirect = sanitizeRedirectPath(rawRedirect);
+
   // Prevent logged in users from visiting login/register page
   useEffect(() => {
     if (user) {
       if (user.role === 'staff') {
-        router.replace('/admin/orders');
+        router.replace(safeRedirect || '/admin/orders');
       } else if (user.role === 'admin' || user.role === 'manager') {
-        router.replace('/admin');
+        router.replace(safeRedirect || '/admin');
       } else {
-        router.replace('/');
+        router.replace(safeRedirect || '/');
       }
     }
-  }, [user, router]);
+  }, [user, router, safeRedirect]);
 
   // Password strength calculation
   const hasMinLength = password.length >= 8;
@@ -75,11 +79,11 @@ function LoginContent() {
 
       login(data.user);
       if (data.user.role === 'staff') {
-        router.push('/admin/orders');
+        router.push(safeRedirect || '/admin/orders');
       } else if (data.user.role === 'admin' || data.user.role === 'manager') {
-        router.push('/admin');
+        router.push(safeRedirect || '/admin');
       } else {
-        router.push('/');
+        router.push(safeRedirect || '/');
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Lỗi đăng nhập');

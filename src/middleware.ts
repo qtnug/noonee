@@ -5,6 +5,18 @@ import { inspectThreat, isMaliciousTool } from '@/lib/security';
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  let decodedPathname = pathname;
+  try {
+    decodedPathname = decodeURIComponent(pathname);
+  } catch {
+    return new NextResponse(null, { status: 404 });
+  }
+
+  // Block requests for source maps or raw TypeScript/JSX source artifacts in production
+  if (/\.(map|ts|tsx)$/i.test(pathname) || /\.(map|ts|tsx)$/i.test(decodedPathname)) {
+    return new NextResponse(null, { status: 404 });
+  }
+
   // Ignore Next.js static files and assets
   if (
     pathname.startsWith('/_next') ||

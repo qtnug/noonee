@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getTableByParams } from '@/lib/db';
+import { getTableByParams, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
@@ -38,6 +38,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, data: table });
   } catch (error) {
     console.error('GET /api/tables/public error:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Lỗi kiểm tra thông tin bàn' }, { status: 500 });
   }
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserById, updateInternalUser, deleteInternalUser } from '@/lib/db';
+import { getUserById, updateInternalUser, deleteInternalUser, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { sanitizeText } from '@/lib/security';
 
@@ -101,6 +101,12 @@ export async function PATCH(
     if (err instanceof AuthError) {
       return NextResponse.json({ success: false, message: err.message }, { status: err.status });
     }
+    if (isDatabaseError(err)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     console.error('PATCH /api/admin/users/[id] error:', err);
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi cập nhật tài khoản' }, { status: 500 });
   }
@@ -144,6 +150,12 @@ export async function DELETE(
   } catch (err: any) {
     if (err instanceof AuthError) {
       return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+    }
+    if (isDatabaseError(err)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
     }
     console.error('DELETE /api/admin/users/[id] error:', err);
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi xóa tài khoản' }, { status: 500 });

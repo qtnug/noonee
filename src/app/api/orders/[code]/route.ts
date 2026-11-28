@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getOrderByCode, updateOrderStatus, cancelOrder, logAdminAction } from '@/lib/db';
+import { getOrderByCode, updateOrderStatus, cancelOrder, logAdminAction, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, isPortalRole, AuthError } from '@/lib/auth';
 import { maskPhoneNumber } from '@/lib/utils';
 import { OrderStatus } from '@/types';
@@ -62,6 +62,12 @@ export async function GET(
     return NextResponse.json({ success: true, data: order });
   } catch (error: any) {
     console.error('Error fetching order by code:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi tìm kiếm đơn hàng' }, { status: 500 });
   }
 }
@@ -164,6 +170,12 @@ export async function PATCH(
     return NextResponse.json({ success, message: 'Cập nhật trạng thái đơn hàng thành công' });
   } catch (error: any) {
     console.error('Error updating order status:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi cập nhật đơn hàng' }, { status: 500 });
   }
 }

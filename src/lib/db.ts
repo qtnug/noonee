@@ -3,6 +3,23 @@ import bcrypt from 'bcryptjs';
 import { Category, Product, Order, User, UserRole, Review, SupportMessage, GroupOrder, GroupMember, GroupMemberItem, Coupon } from '@/types';
 import { calculateGroupDiscount, generateGroupCode, computeGroupOrderStats, MIN_GROUP_MEMBERS, MAX_GROUP_MEMBERS } from '@/lib/groupOrder';
 import { isOrderLocked, canUserReviewOrder, matchActiveTableByQr } from '@/lib/orderRules';
+import {
+  buildSqlPoolConfig,
+  getDatabaseConfig,
+  DatabaseUnavailableError,
+  isDatabaseError,
+  isDatabaseConfigured,
+  isTransientConnectionError,
+} from '@/lib/dbConfig';
+
+export {
+  buildSqlPoolConfig,
+  getDatabaseConfig,
+  DatabaseUnavailableError,
+  isDatabaseError,
+  isDatabaseConfigured,
+  isTransientConnectionError,
+};
 
 function parseToppingsField(raw: any): any[] {
   if (!raw) return [];
@@ -11,75 +28,25 @@ function parseToppingsField(raw: any): any[] {
   } catch { return []; }
 }
 
-// Cloud/Local Database Configuration from environment (.env.local)
-export function getDatabaseConfig(): any {
-  const rawHost = (process.env.SQLSERVER_HOST || '').trim();
-  let server = rawHost;
-  let instanceName: string | undefined;
-
-  // Handle host\\instance format (e.g. localhost\\SQLEXPRESS, .\\SQLEXPRESS)
-  if (rawHost.includes('\\')) {
-    const parts = rawHost.split('\\');
-    server = parts[0] === '.' || parts[0] === '(local)' ? 'localhost' : parts[0];
-    instanceName = parts[1];
-  } else if (rawHost === '.' || rawHost === '(local)') {
-    server = 'localhost';
-  }
-
-  const explicitPort = process.env.SQLSERVER_PORT ? parseInt(process.env.SQLSERVER_PORT) : undefined;
-  const port = explicitPort || (instanceName ? undefined : 1433);
-
-  const trustCert = process.env.SQLSERVER_TRUST_CERT !== 'false';
-  const isLocal = !server || server.toLowerCase() === 'localhost' || server === '127.0.0.1';
-  const encrypt = process.env.SQLSERVER_ENCRYPT !== undefined
-    ? process.env.SQLSERVER_ENCRYPT === 'true'
-    : !isLocal;
-
-  const config: any = {
-    user: process.env.SQLSERVER_USER,
-    password: process.env.SQLSERVER_PASSWORD,
-    server: server || 'localhost',
-    database: process.env.SQLSERVER_DATABASE,
-    options: {
-      encrypt,
-      trustServerCertificate: trustCert,
-      connectTimeout: 15000,
-      requestTimeout: 15000,
-    },
-    pool: {
-      max: 10,
-      min: 0,
-      idleTimeoutMillis: 30000,
-    },
-  };
-
-  if (port) {
-    config.port = port;
-  }
-  if (instanceName) {
-    config.options.instanceName = instanceName;
-  }
-
-  return config;
-}
-
-const _initialCfg = getDatabaseConfig();
-if (!_initialCfg.user || !_initialCfg.password || !_initialCfg.database) {
+if (!isDatabaseConfigured()) {
   console.warn('⚠️ Database credentials not configured. Set SQLSERVER_USER, SQLSERVER_PASSWORD, SQLSERVER_DATABASE in .env.local');
 }
 
-// Global pool singleton for Next.js hot reloading
+// Global pool & schema singletons for Next.js hot reloading & multi-chunk isolation
 declare global {
   var _sqlPool: any;
+  var _sqlPoolPromise: Promise<any> | null | undefined;
+  var _sqlSchemaPromise: Promise<void> | null | undefined;
+  var _sqlSchemaEnsured: boolean | undefined;
+  var _sqlCartTablesPromise: Promise<void> | null | undefined;
+  var _sqlDineInSchemaPromise: Promise<void> | null | undefined;
+  var _sqlDineInSchemaEnsured: boolean | undefined;
 }
 
-let poolPromise: Promise<any> | null = null;
-
-let schemaPromise: Promise<void> | null = null;
 async function ensureSchemaColumns(pool: any) {
-  if (!pool) return;
-  if (schemaPromise) return schemaPromise;
-  schemaPromise = (async () => {
+  if (!pool || globalThis._sqlSchemaEnsured) return;
+  if (globalThis._sqlSchemaPromise) return globalThis._sqlSchemaPromise;
+  globalThis._sqlSchemaPromise = (async () => {
     try {
       await pool.request().query(`
       IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Products') AND name = 'toppings')
@@ -272,47 +239,152 @@ async function ensureSchemaColumns(pool: any) {
           (@comboCatId, N'Combo Hội Nhóm Tiết Kiệm (4 Người)', 'combo-hoi-nhom-4-nguoi', N'2 Cơm tấm sườn bì chả + 2 Bún/Phở tự chọn + 1 Bánh tráng trộn + 4 Trà đá/Trà tắc (Giá lẻ 210.000đ, tiết kiệm 41.000đ).', 169000, 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=800&q=80', 1, 1, 5.0, 18);
       END
     `);
+      globalThis._sqlSchemaEnsured = true;
     } catch (err: any) {
+      globalThis._sqlSchemaPromise = null;
       console.warn('Schema check note:', err.message);
     }
   })();
-  return schemaPromise;
+  return globalThis._sqlSchemaPromise;
+}
+
+async function invalidateCloudPool(targetPool?: any): Promise<void> {
+  const current = globalThis._sqlPool;
+  if (targetPool && current && current !== targetPool) return;
+  globalThis._sqlPool = null;
+  globalThis._sqlPoolPromise = null;
+  const toClose = targetPool || current;
+  if (toClose && typeof toClose.close === 'function') {
+    try {
+      await toClose.close();
+    } catch {
+      // ignore close error on stale pool
+    }
+  }
 }
 
 async function getCloudPool(): Promise<any> {
-  const connectionString = (process.env.DATABASE_URL || process.env.SQLSERVER_CONNECTION_STRING || '').trim();
-  const config = connectionString || getDatabaseConfig();
-
-  // If using config object, verify minimal credentials
-  if (!connectionString && (!config.user || !config.password || !config.database)) {
+  const config = buildSqlPoolConfig();
+  if (!config) {
     return null;
   }
 
-  if (global._sqlPool && global._sqlPool.connected) {
-    return global._sqlPool;
+  if (globalThis._sqlPool) {
+    if (globalThis._sqlPool.connected && !globalThis._sqlPool.pool?.destroyed) {
+      return globalThis._sqlPool;
+    }
+    // Pool disconnected or destroyed: clean up stale references before reconnecting
+    globalThis._sqlPool = null;
+    globalThis._sqlPoolPromise = null;
   }
 
-  if (!poolPromise) {
+  if (!globalThis._sqlPoolPromise) {
     try {
-      poolPromise = (sql as any).connect(config)
-        .then(async (pool: any) => {
-          global._sqlPool = pool;
-          await ensureSchemaColumns(pool);
-          return pool;
+      const pool = new sql.ConnectionPool(config);
+      pool.on('error', (err: any) => {
+        console.warn('⚠️ SQL Server pool error, invalidating pool:', err?.message || err);
+        void invalidateCloudPool(pool);
+      });
+
+      globalThis._sqlPoolPromise = pool
+        .connect()
+        .then((connectedPool: any) => {
+          globalThis._sqlPool = connectedPool;
+          // Run schema check non-blockingly so hot auth/health queries never stall on cold-start DDL
+          if (!globalThis._sqlSchemaEnsured) {
+            void ensureSchemaColumns(connectedPool).catch(() => {});
+          }
+          return connectedPool;
         })
-        .catch((err: any) => {
-          console.warn('⚠️ SQL Server connection failed, using fallback:', err.message);
-          poolPromise = null;
+        .catch(async (err: any) => {
+          console.warn('⚠️ SQL Server connection failed:', err?.message || err);
+          globalThis._sqlPool = null;
+          globalThis._sqlPoolPromise = null;
+          try {
+            await pool.close();
+          } catch {
+            // ignore
+          }
           return null;
         });
     } catch (err: any) {
-      console.warn('⚠️ SQL Server sync connect error:', err.message);
-      poolPromise = null;
+      console.warn('⚠️ SQL Server sync connect error:', err?.message || err);
+      globalThis._sqlPool = null;
+      globalThis._sqlPoolPromise = null;
       return null;
     }
   }
 
-  return poolPromise;
+  return globalThis._sqlPoolPromise;
+}
+
+async function withCloudRetry<T>(
+  operation: (pool: any) => Promise<T>,
+  options: { maxRetries?: number; backoffMs?: number; throwIfUnavailable?: boolean } = {}
+): Promise<T | null> {
+  if (!isDatabaseConfigured()) {
+    return null;
+  }
+
+  const maxRetries = options.maxRetries ?? 1;
+  const backoffMs = options.backoffMs ?? 300;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const pool = await getCloudPool();
+    if (!pool) {
+      if (attempt < maxRetries) {
+        await invalidateCloudPool();
+        await new Promise((resolve) => setTimeout(resolve, backoffMs * (attempt + 1)));
+        continue;
+      }
+      if (options.throwIfUnavailable) {
+        throw new DatabaseUnavailableError();
+      }
+      return null;
+    }
+
+    try {
+      return await operation(pool);
+    } catch (err: any) {
+      lastError = err;
+      if (isTransientConnectionError(err)) {
+        console.warn(
+          `⚠️ Transient SQL connection error (attempt ${attempt + 1}/${maxRetries + 1}):`,
+          err?.code || err?.message
+        );
+        await invalidateCloudPool(pool);
+        if (attempt < maxRetries) {
+          await new Promise((resolve) => setTimeout(resolve, backoffMs * (attempt + 1)));
+          continue;
+        }
+        if (options.throwIfUnavailable) {
+          throw new DatabaseUnavailableError(undefined, err?.code || err?.name);
+        }
+      }
+      throw err;
+    }
+  }
+
+  if (options.throwIfUnavailable) {
+    throw lastError instanceof DatabaseUnavailableError
+      ? lastError
+      : new DatabaseUnavailableError();
+  }
+  return null;
+}
+
+async function runInBatches<T>(
+  tasks: Array<() => Promise<T>>,
+  concurrency: number = 3
+): Promise<T[]> {
+  const results: T[] = [];
+  for (let i = 0; i < tasks.length; i += concurrency) {
+    const chunk = tasks.slice(i, i + concurrency);
+    const chunkResults = await Promise.all(chunk.map((fn) => fn()));
+    results.push(...chunkResults);
+  }
+  return results;
 }
 
 // In-memory fallback cache
@@ -1663,8 +1735,7 @@ export async function getAdminStats(
   }
 
   try {
-    const pool = await getCloudPool();
-    if (pool) {
+    const cloudStats = await withCloudRetry(async (pool) => {
       const res = await pool.request().query(`
         SELECT 
           CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS totalRevenue,
@@ -1685,14 +1756,16 @@ export async function getAdminStats(
         const bId = Number(branchId);
         prodBranchCondition = `(branchId = ${bId} OR branchId IS NULL)`;
       }
-      const prodRes = await pool.request().query(`SELECT COUNT(*) AS cnt FROM Products WHERE ${prodBranchCondition}`);
-      const recentRes = await pool.request().query(`
-        SELECT TOP 10 id, orderCode, customerName, customerPhone, CAST(totalAmount AS BIGINT) AS totalAmount, 
-               paymentMethod, paymentStatus, status, ISNULL(branchId, 1) AS branchId, ISNULL(branchName, N'NooNee - Cơ sở 120 Yên Lãng') AS branchName, createdAt
-        FROM Orders 
-        WHERE ${dateCondition} AND ${branchCondition}
-        ORDER BY id DESC
-      `);
+      const [prodRes, recentRes] = await Promise.all([
+        pool.request().query(`SELECT COUNT(*) AS cnt FROM Products WHERE ${prodBranchCondition}`),
+        pool.request().query(`
+          SELECT TOP 10 id, orderCode, customerName, customerPhone, CAST(totalAmount AS BIGINT) AS totalAmount, 
+                 paymentMethod, paymentStatus, status, ISNULL(branchId, 1) AS branchId, ISNULL(branchName, N'NooNee - Cơ sở 120 Yên Lãng') AS branchName, createdAt
+          FROM Orders 
+          WHERE ${dateCondition} AND ${branchCondition}
+          ORDER BY id DESC
+        `),
+      ]);
 
       // Top 8 sản phẩm bán chạy theo dữ liệu mua thật trong OrderItems
       const orderDateCond = dateCondition.replace(/createdAt/g, 'o.createdAt');
@@ -1711,159 +1784,198 @@ export async function getAdminStats(
         paymentBreakdownRes,
         lowSellingRes,
         revenueTrendRes,
-      ] = await Promise.all([
-        pool.request().query(`
-          SELECT TOP 8
-            oi.productId,
-            oi.productName AS name,
-            MAX(p.image) AS image,
-            CAST(SUM(oi.quantity) AS INT) AS quantity,
-            COUNT(DISTINCT oi.orderId) AS orderCount,
-            CAST(SUM(oi.total) AS BIGINT) AS revenue
-          FROM OrderItems oi
-          INNER JOIN Orders o ON oi.orderId = o.id
-          LEFT JOIN Products p ON oi.productId = p.id
-          WHERE o.status <> 'Cancelled'
-            AND ${orderDateCond}
-            AND ${orderBranchCond}
-          GROUP BY oi.productId, oi.productName
-          ORDER BY quantity DESC, revenue DESC
-        `),
-        pool.request().query(`
-          SELECT CAST(ISNULL(SUM(oi.quantity), 0) AS INT) AS totalItemsSold
-          FROM OrderItems oi
-          INNER JOIN Orders o ON oi.orderId = o.id
-          WHERE o.status <> 'Cancelled'
-            AND ${orderDateCond}
-            AND ${orderBranchCond}
-        `),
-        pool.request().query(`SELECT COUNT(*) AS cnt FROM Users WHERE role = 'customer'`),
-        pool.request().query(`
-          SELECT TOP 6
-            ISNULL(u.id, 0) AS userId,
-            COALESCE(u.fullName, o.customerName) AS fullName,
-            MAX(u.username) AS username,
-            o.customerPhone AS phone,
-            COUNT(*) AS orderCount,
-            CAST(SUM(o.totalAmount) AS BIGINT) AS totalSpent,
-            MAX(o.createdAt) AS lastOrderAt
-          FROM Orders o
-          LEFT JOIN Users u ON o.userId = u.id
-          WHERE o.status <> 'Cancelled'
-            AND ${orderDateCond}
-            AND ${orderBranchCond}
-          GROUP BY ISNULL(u.id, 0), COALESCE(u.fullName, o.customerName), o.customerPhone
-          ORDER BY orderCount DESC, totalSpent DESC
-        `),
-        pool.request().query(`
-          SELECT TOP 5
-            p.id AS productId,
-            p.name,
-            p.image,
-            CAST(p.price AS INT) AS price,
-            ROUND(AVG(CAST(r.rating AS FLOAT)), 1) AS avgRating,
-            COUNT(r.id) AS reviewCount
-          FROM Reviews r
-          INNER JOIN Products p ON r.productId = p.id
-          WHERE ${prodBranchCondP}
-          GROUP BY p.id, p.name, p.image, p.price
-          HAVING COUNT(r.id) >= 1
-          ORDER BY AVG(CAST(r.rating AS FLOAT)) DESC, COUNT(r.id) DESC
-        `),
-        pool.request().query(`
-          SELECT TOP 5
-            p.id AS productId,
-            p.name,
-            p.image,
-            CAST(p.price AS INT) AS price,
-            ROUND(AVG(CAST(r.rating AS FLOAT)), 1) AS avgRating,
-            COUNT(r.id) AS reviewCount,
-            (SELECT TOP 1 r2.comment FROM Reviews r2 WHERE r2.productId = p.id ORDER BY r2.rating ASC, r2.createdAt DESC) AS sampleComment
-          FROM Reviews r
-          INNER JOIN Products p ON r.productId = p.id
-          WHERE ${prodBranchCondP}
-          GROUP BY p.id, p.name, p.image, p.price
-          HAVING COUNT(r.id) >= 1
-          ORDER BY AVG(CAST(r.rating AS FLOAT)) ASC, COUNT(r.id) DESC
-        `),
-        pool.request().query(`
-          SELECT
-            COUNT(r.id) AS totalReviews,
-            ROUND(ISNULL(AVG(CAST(r.rating AS FLOAT)), 0), 1) AS averageRating,
-            COUNT(CASE WHEN r.rating = 5 THEN 1 END) AS fiveStarCount,
-            COUNT(CASE WHEN r.rating <= 3 THEN 1 END) AS lowStarCount
-          FROM Reviews r
-          INNER JOIN Products p ON r.productId = p.id
-          WHERE ${prodBranchCondP}
-        `),
-        pool.request().query(`
-          SELECT TOP 6
-            r.id,
-            r.productId,
-            p.name AS productName,
-            r.customerName,
-            r.rating,
-            r.comment,
-            r.createdAt
-          FROM Reviews r
-          INNER JOIN Products p ON r.productId = p.id
-          WHERE ${prodBranchCondP}
-          ORDER BY r.createdAt DESC
-        `),
-        pool.request().query(`
-          SELECT
-            paymentMethod AS method,
-            COUNT(*) AS orderCount,
-            CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS revenue
-          FROM Orders
-          WHERE status <> 'Cancelled' AND ${dateCondition} AND ${branchCondition}
-          GROUP BY paymentMethod
-          ORDER BY orderCount DESC
-        `),
-        pool.request().query(`
-          SELECT TOP 5
-            p.id AS productId,
-            p.name,
-            CAST(p.price AS INT) AS price,
-            ISNULL(s.soldCount, 0) AS soldCount,
-            CAST(ISNULL(p.rating, 5.0) AS FLOAT) AS rating
-          FROM Products p
-          LEFT JOIN (
-            SELECT oi.productId, CAST(SUM(oi.quantity) AS INT) AS soldCount
+      ] = await runInBatches<any>(
+        [
+          () => pool.request().query(`
+            SELECT TOP 8
+              oi.productId,
+              oi.productName AS name,
+              MAX(p.image) AS image,
+              CAST(SUM(oi.quantity) AS INT) AS quantity,
+              COUNT(DISTINCT oi.orderId) AS orderCount,
+              CAST(SUM(oi.total) AS BIGINT) AS revenue
             FROM OrderItems oi
             INNER JOIN Orders o ON oi.orderId = o.id
-            WHERE o.status <> 'Cancelled' AND ${orderDateCond} AND ${orderBranchCond}
-            GROUP BY oi.productId
-          ) s ON p.id = s.productId
-          WHERE p.isAvailable = 1 AND ${prodBranchCondP}
-          ORDER BY ISNULL(s.soldCount, 0) ASC, p.id ASC
-        `),
-        pool.request().query(
-          period === 'today'
-            ? `
-              SELECT
-                DATEPART(HOUR, createdAt) AS sortKey,
-                RIGHT('0' + CAST(DATEPART(HOUR, createdAt) AS VARCHAR(2)), 2) + 'h' AS label,
-                CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS revenue,
-                COUNT(CASE WHEN status <> 'Cancelled' THEN 1 END) AS orders
-              FROM Orders
-              WHERE ${dateCondition} AND ${branchCondition}
-              GROUP BY DATEPART(HOUR, createdAt)
-              ORDER BY sortKey ASC
-            `
-            : `
-              SELECT
-                CONVERT(VARCHAR(10), createdAt, 23) AS sortKey,
-                FORMAT(createdAt, 'dd/MM') AS label,
-                CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS revenue,
-                COUNT(CASE WHEN status <> 'Cancelled' THEN 1 END) AS orders
-              FROM Orders
-              WHERE ${dateCondition} AND ${branchCondition}
-              GROUP BY CONVERT(VARCHAR(10), createdAt, 23), FORMAT(createdAt, 'dd/MM')
-              ORDER BY sortKey ASC
-            `
-        ),
-      ]);
+            LEFT JOIN Products p ON oi.productId = p.id
+            WHERE o.status <> 'Cancelled'
+              AND ${orderDateCond}
+              AND ${orderBranchCond}
+            GROUP BY oi.productId, oi.productName
+            ORDER BY quantity DESC, revenue DESC
+          `),
+          () => pool.request().query(`
+            SELECT CAST(ISNULL(SUM(oi.quantity), 0) AS INT) AS totalItemsSold
+            FROM OrderItems oi
+            INNER JOIN Orders o ON oi.orderId = o.id
+            WHERE o.status <> 'Cancelled'
+              AND ${orderDateCond}
+              AND ${orderBranchCond}
+          `),
+          () => pool.request().query(`SELECT COUNT(*) AS cnt FROM Users WHERE role = 'customer'`),
+          () => pool.request().query(`
+            SELECT TOP 6
+              ISNULL(u.id, 0) AS userId,
+              COALESCE(u.fullName, o.customerName) AS fullName,
+              MAX(u.username) AS username,
+              o.customerPhone AS phone,
+              COUNT(*) AS orderCount,
+              CAST(SUM(o.totalAmount) AS BIGINT) AS totalSpent,
+              MAX(o.createdAt) AS lastOrderAt
+            FROM Orders o
+            LEFT JOIN Users u ON o.userId = u.id
+            WHERE o.status <> 'Cancelled'
+              AND ${orderDateCond}
+              AND ${orderBranchCond}
+            GROUP BY ISNULL(u.id, 0), COALESCE(u.fullName, o.customerName), o.customerPhone
+            ORDER BY orderCount DESC, totalSpent DESC
+          `),
+          () => pool.request().query(`
+            SELECT TOP 5
+              p.id AS productId,
+              p.name,
+              p.image,
+              CAST(p.price AS INT) AS price,
+              ROUND(AVG(CAST(r.rating AS FLOAT)), 1) AS avgRating,
+              COUNT(r.id) AS reviewCount
+            FROM Reviews r
+            INNER JOIN Products p ON r.productId = p.id
+            WHERE ${prodBranchCondP}
+            GROUP BY p.id, p.name, p.image, p.price
+            HAVING COUNT(r.id) >= 1
+            ORDER BY AVG(CAST(r.rating AS FLOAT)) DESC, COUNT(r.id) DESC
+          `),
+          () => pool.request().query(`
+            SELECT TOP 5
+              p.id AS productId,
+              p.name,
+              p.image,
+              CAST(p.price AS INT) AS price,
+              ROUND(AVG(CAST(r.rating AS FLOAT)), 1) AS avgRating,
+              COUNT(r.id) AS reviewCount,
+              (SELECT TOP 1 r2.comment FROM Reviews r2 WHERE r2.productId = p.id ORDER BY r2.rating ASC, r2.createdAt DESC) AS sampleComment
+            FROM Reviews r
+            INNER JOIN Products p ON r.productId = p.id
+            WHERE ${prodBranchCondP}
+            GROUP BY p.id, p.name, p.image, p.price
+            HAVING COUNT(r.id) >= 1
+            ORDER BY AVG(CAST(r.rating AS FLOAT)) ASC, COUNT(r.id) DESC
+          `),
+          () => pool.request().query(`
+            SELECT
+              COUNT(r.id) AS totalReviews,
+              ROUND(ISNULL(AVG(CAST(r.rating AS FLOAT)), 0), 1) AS averageRating,
+              COUNT(CASE WHEN r.rating = 5 THEN 1 END) AS fiveStarCount,
+              COUNT(CASE WHEN r.rating <= 3 THEN 1 END) AS lowStarCount
+            FROM Reviews r
+            INNER JOIN Products p ON r.productId = p.id
+            WHERE ${prodBranchCondP}
+          `),
+          () => pool.request().query(`
+            SELECT TOP 6
+              r.id,
+              r.productId,
+              p.name AS productName,
+              r.customerName,
+              r.rating,
+              r.comment,
+              r.createdAt
+            FROM Reviews r
+            INNER JOIN Products p ON r.productId = p.id
+            WHERE ${prodBranchCondP}
+            ORDER BY r.createdAt DESC
+          `),
+          () => pool.request().query(`
+            SELECT
+              paymentMethod AS method,
+              COUNT(*) AS orderCount,
+              CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS revenue
+            FROM Orders
+            WHERE status <> 'Cancelled' AND ${dateCondition} AND ${branchCondition}
+            GROUP BY paymentMethod
+            ORDER BY orderCount DESC
+          `),
+          () => pool.request().query(`
+            SELECT TOP 5
+              p.id AS productId,
+              p.name,
+              CAST(p.price AS INT) AS price,
+              ISNULL(s.soldCount, 0) AS soldCount,
+              CAST(ISNULL(p.rating, 5.0) AS FLOAT) AS rating
+            FROM Products p
+            LEFT JOIN (
+              SELECT oi.productId, CAST(SUM(oi.quantity) AS INT) AS soldCount
+              FROM OrderItems oi
+              INNER JOIN Orders o ON oi.orderId = o.id
+              WHERE o.status <> 'Cancelled' AND ${orderDateCond} AND ${orderBranchCond}
+              GROUP BY oi.productId
+            ) s ON p.id = s.productId
+            WHERE p.isAvailable = 1 AND ${prodBranchCondP}
+            ORDER BY ISNULL(s.soldCount, 0) ASC, p.id ASC
+          `),
+          () => pool.request().query(
+            period === 'today'
+              ? `
+                SELECT
+                  DATEPART(HOUR, createdAt) AS sortKey,
+                  RIGHT('0' + CAST(DATEPART(HOUR, createdAt) AS VARCHAR(2)), 2) + 'h' AS label,
+                  CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS revenue,
+                  COUNT(CASE WHEN status <> 'Cancelled' THEN 1 END) AS orders
+                FROM Orders
+                WHERE ${dateCondition} AND ${branchCondition}
+                GROUP BY DATEPART(HOUR, createdAt)
+                ORDER BY sortKey ASC
+              `
+              : `
+                SELECT
+                  CONVERT(VARCHAR(10), createdAt, 23) AS sortKey,
+                  FORMAT(createdAt, 'dd/MM') AS label,
+                  CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS revenue,
+                  COUNT(CASE WHEN status <> 'Cancelled' THEN 1 END) AS orders
+                FROM Orders
+                WHERE ${dateCondition} AND ${branchCondition}
+                GROUP BY CONVERT(VARCHAR(10), createdAt, 23), FORMAT(createdAt, 'dd/MM')
+                ORDER BY sortKey ASC
+              `
+          ),
+        ],
+        3
+      );
+
+      return {
+        res,
+        prodRes,
+        recentRes,
+        topProductsRes,
+        itemsSoldRes,
+        customersCountRes,
+        topCustomersRes,
+        topRatedRes,
+        lowRatedRes,
+        reviewSummaryRes,
+        recentReviewsRes,
+        paymentBreakdownRes,
+        lowSellingRes,
+        revenueTrendRes,
+      };
+    });
+
+    if (cloudStats) {
+      const {
+        res,
+        prodRes,
+        recentRes,
+        topProductsRes,
+        itemsSoldRes,
+        customersCountRes,
+        topCustomersRes,
+        topRatedRes,
+        lowRatedRes,
+        reviewSummaryRes,
+        recentReviewsRes,
+        paymentBreakdownRes,
+        lowSellingRes,
+        revenueTrendRes,
+      } = cloudStats;
 
       const topProducts = (topProductsRes.recordset || []).map((r: any) => ({
         productId: r.productId,
@@ -2044,41 +2156,53 @@ export async function checkDatabaseHealth(): Promise<{
   orderCount: number;
   details: string;
 }> {
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const catRes = await pool.request().query('SELECT COUNT(*) AS cnt FROM Categories');
-      const prodRes = await pool.request().query('SELECT COUNT(*) AS cnt FROM Products');
-      const orderRes = await pool.request().query('SELECT COUNT(*) AS cnt FROM Orders');
+  const cfg = buildSqlPoolConfig() || getDatabaseConfig();
+  if (isDatabaseConfigured()) {
+    try {
+      const counts = await withCloudRetry(
+        async (pool) => {
+          const res = await pool.request().query(`
+            SELECT
+              (SELECT COUNT(*) FROM Categories) AS categoryCount,
+              (SELECT COUNT(*) FROM Products) AS productCount,
+              (SELECT COUNT(*) FROM Orders) AS orderCount
+          `);
+          return res.recordset?.[0] || null;
+        },
+        { maxRetries: 1, backoffMs: 250, throwIfUnavailable: true }
+      );
 
-      const cfg = getDatabaseConfig();
-      const hostDisplay = cfg.port ? `${cfg.server}:${cfg.port}` : cfg.server;
-      return {
-        connected: true,
-        engine: 'Microsoft SQL Server',
-        host: hostDisplay,
-        databaseName: cfg.database || 'Configured DB',
-        database: `${cfg.database || 'Configured DB'} @ ${cfg.server}`,
-        categoryCount: catRes.recordset[0]?.cnt || 0,
-        productCount: prodRes.recordset[0]?.cnt || 0,
-        orderCount: orderRes.recordset[0]?.cnt || 0,
-        details: `Kết nối thành công tới máy chủ SQL Server (${cfg.server}). Dữ liệu đang được đồng bộ trực tiếp.`
-      };
+      if (counts) {
+        const hostDisplay = cfg.port ? `${cfg.server}:${cfg.port}` : cfg.server;
+        return {
+          connected: true,
+          engine: 'Microsoft SQL Server',
+          host: hostDisplay,
+          databaseName: cfg.database || 'Configured DB',
+          database: `${cfg.database || 'Configured DB'} @ ${cfg.server}`,
+          categoryCount: Number(counts.categoryCount) || 0,
+          productCount: Number(counts.productCount) || 0,
+          orderCount: Number(counts.orderCount) || 0,
+          details: `Kết nối thành công tới máy chủ SQL Server (${cfg.server}). Dữ liệu đang được đồng bộ trực tiếp.`,
+        };
+      }
+    } catch (err: any) {
+      console.warn('Cloud health check failed:', err?.message || err);
     }
-  } catch (err: any) {
-    console.warn('Cloud health check failed:', err.message);
   }
 
   return {
     connected: false,
-    engine: 'In-Memory Fallback',
-    host: 'Chưa cấu hình / Chế độ cục bộ',
-    databaseName: 'FoodOrderingDB (Hybrid)',
-    database: 'FoodOrderingDB (Hybrid)',
+    engine: isDatabaseConfigured() ? 'Microsoft SQL Server (Mất kết nối)' : 'In-Memory Fallback',
+    host: cfg?.server || 'Chưa cấu hình / Chế độ cục bộ',
+    databaseName: cfg?.database || 'FoodOrderingDB (Hybrid)',
+    database: cfg?.database ? `${cfg.database} @ ${cfg.server}` : 'FoodOrderingDB (Hybrid)',
     categoryCount: inMemoryCategories.length,
     productCount: inMemoryProducts.length,
     orderCount: inMemoryOrders.length,
-    details: 'Chưa kết nối SQL Server (chưa cấu hình biến SQLSERVER_* trong .env.local hoặc máy chủ không phản hồi). Hệ thống đang dùng dữ liệu dự phòng trong bộ nhớ.'
+    details: isDatabaseConfigured()
+      ? 'Không thể kết nối tới máy chủ SQL Server (hết thời gian chờ hoặc gián đoạn mạng).'
+      : 'Chưa kết nối SQL Server (chưa cấu hình biến SQLSERVER_* trong .env.local). Hệ thống đang dùng dữ liệu dự phòng trong bộ nhớ.',
   };
 }
 
@@ -2097,48 +2221,64 @@ function normalizeUserRow(row: any): User {
 }
 
 export async function getUserByUsername(username: string): Promise<User | null> {
+  if (!isDatabaseConfigured()) {
+    const u = inMemoryUsers.find((u) => u.username === username);
+    if (u) { const { password, ...safeU } = u as any; return normalizeUserRow(safeU); }
+    return null;
+  }
+
   try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('username', sql.NVarChar(50), username);
-      const res = await req.query(`
-        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
-        FROM Users
-        WHERE username = @username
-      `);
-      if (res.recordset && res.recordset.length > 0) {
-        return normalizeUserRow(res.recordset[0]);
-      }
-    }
+    return await withCloudRetry(
+      async (pool) => {
+        const req = pool.request();
+        req.input('username', sql.NVarChar(50), username);
+        const res = await req.query(`
+          SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+          FROM Users
+          WHERE username = @username
+        `);
+        if (res.recordset && res.recordset.length > 0) {
+          return normalizeUserRow(res.recordset[0]);
+        }
+        return null;
+      },
+      { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+    );
   } catch (err) {
     console.error('Error querying user from cloud:', err);
+    if (err instanceof DatabaseUnavailableError) throw err;
+    throw new DatabaseUnavailableError();
   }
-  const u = inMemoryUsers.find((u) => u.username === username);
-  if (u) { const { password, ...safeU } = u as any; return normalizeUserRow(safeU); }
-  return null;
 }
 
 export async function getUserByUsernameWithPassword(username: string): Promise<User | null> {
+  if (!isDatabaseConfigured()) {
+    const u = inMemoryUsers.find((u) => u.username === username);
+    return u ? normalizeUserRow(u) : null;
+  }
+
   try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('username', sql.NVarChar(50), username);
-      const res = await req.query(`
-        SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
-        FROM Users
-        WHERE username = @username
-      `);
-      if (res.recordset && res.recordset.length > 0) {
-        return normalizeUserRow(res.recordset[0]);
-      }
-    }
+    return await withCloudRetry(
+      async (pool) => {
+        const req = pool.request();
+        req.input('username', sql.NVarChar(50), username);
+        const res = await req.query(`
+          SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+          FROM Users
+          WHERE username = @username
+        `);
+        if (res.recordset && res.recordset.length > 0) {
+          return normalizeUserRow(res.recordset[0]);
+        }
+        return null;
+      },
+      { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+    );
   } catch (err) {
     console.error('Error querying user from cloud:', err);
+    if (err instanceof DatabaseUnavailableError) throw err;
+    throw new DatabaseUnavailableError();
   }
-  const u = inMemoryUsers.find((u) => u.username === username);
-  return u ? normalizeUserRow(u) : null;
 }
 
 export async function createUser(data: {
@@ -2213,48 +2353,64 @@ export async function verifyUserCredentials(username: string, password: string):
 }
 
 export async function getUserById(userId: number): Promise<User | null> {
+  if (!isDatabaseConfigured()) {
+    const u = inMemoryUsers.find((u) => u.id === userId);
+    if (u) { const { password, ...safeU } = u as any; return normalizeUserRow(safeU); }
+    return null;
+  }
+
   try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('id', sql.Int, userId);
-      const res = await req.query(`
-        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
-        FROM Users
-        WHERE id = @id
-      `);
-      if (res.recordset && res.recordset.length > 0) {
-        return normalizeUserRow(res.recordset[0]);
-      }
-    }
+    return await withCloudRetry(
+      async (pool) => {
+        const req = pool.request();
+        req.input('id', sql.Int, userId);
+        const res = await req.query(`
+          SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+          FROM Users
+          WHERE id = @id
+        `);
+        if (res.recordset && res.recordset.length > 0) {
+          return normalizeUserRow(res.recordset[0]);
+        }
+        return null;
+      },
+      { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+    );
   } catch (err) {
     console.error('Error querying user by id from cloud:', err);
+    if (err instanceof DatabaseUnavailableError) throw err;
+    throw new DatabaseUnavailableError();
   }
-  const u = inMemoryUsers.find((u) => u.id === userId);
-  if (u) { const { password, ...safeU } = u as any; return normalizeUserRow(safeU); }
-  return null;
 }
 
 export async function getUserByIdWithPassword(userId: number): Promise<User | null> {
+  if (!isDatabaseConfigured()) {
+    const u = inMemoryUsers.find((u) => u.id === userId);
+    return u ? normalizeUserRow(u) : null;
+  }
+
   try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('id', sql.Int, userId);
-      const res = await req.query(`
-        SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
-        FROM Users
-        WHERE id = @id
-      `);
-      if (res.recordset && res.recordset.length > 0) {
-        return normalizeUserRow(res.recordset[0]);
-      }
-    }
+    return await withCloudRetry(
+      async (pool) => {
+        const req = pool.request();
+        req.input('id', sql.Int, userId);
+        const res = await req.query(`
+          SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+          FROM Users
+          WHERE id = @id
+        `);
+        if (res.recordset && res.recordset.length > 0) {
+          return normalizeUserRow(res.recordset[0]);
+        }
+        return null;
+      },
+      { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+    );
   } catch (err) {
     console.error('Error querying user by id from cloud:', err);
+    if (err instanceof DatabaseUnavailableError) throw err;
+    throw new DatabaseUnavailableError();
   }
-  const u = inMemoryUsers.find((u) => u.id === userId);
-  return u ? normalizeUserRow(u) : null;
 }
 
 export async function getUserSpendingStats(userId: number): Promise<{
@@ -2378,20 +2534,27 @@ export async function updateUserPassword(
     return { success: false, message: 'Mật khẩu hiện tại không chính xác' };
   }
 
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('userId', sql.Int, userId);
-      const hashedNewPass = await bcrypt.hash(newPass, 12);
-      req.input('password', sql.NVarChar(255), hashedNewPass);
-      await req.query(`UPDATE Users SET password = @password, tokenVersion = ISNULL(tokenVersion, 1) + 1 WHERE id = @userId`);
+  if (isDatabaseConfigured()) {
+    try {
+      await withCloudRetry(
+        async (pool) => {
+          const req = pool.request();
+          req.input('userId', sql.Int, userId);
+          const hashedNewPass = await bcrypt.hash(newPass, 12);
+          req.input('password', sql.NVarChar(255), hashedNewPass);
+          await req.query(`UPDATE Users SET password = @password, tokenVersion = ISNULL(tokenVersion, 1) + 1 WHERE id = @userId`);
+        },
+        { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+      );
+      return { success: true, message: 'Đổi mật khẩu thành công!' };
+    } catch (err: any) {
+      console.error('Error updating password in cloud:', err);
+      if (err instanceof DatabaseUnavailableError) throw err;
+      throw new DatabaseUnavailableError();
     }
-  } catch (err: any) {
-    console.error('Error updating password in cloud:', err);
   }
 
-  // Update in-memory fallback
+  // Update in-memory fallback (only when SQL Server is not configured)
   const inMem = inMemoryUsers.find((u) => u.id === userId);
   if (inMem) {
     (inMem as any).password = await bcrypt.hash(newPass, 12);
@@ -2422,38 +2585,45 @@ export async function updateUserProfile(
   userId: number,
   data: { fullName?: string; phone?: string; address?: string }
 ): Promise<User | null> {
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('userId', sql.Int, userId);
-      req.input('fullName', sql.NVarChar(100), data.fullName || '');
-      req.input('phone', sql.NVarChar(20), data.phone || '');
-      req.input('address', sql.NVarChar(255), data.address || '');
-      const res = await req.query(`
-        UPDATE Users 
-        SET fullName = COALESCE(NULLIF(@fullName, ''), fullName),
-            phone = COALESCE(NULLIF(@phone, ''), phone),
-            address = COALESCE(NULLIF(@address, ''), address)
-        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.email, INSERTED.phone, INSERTED.address, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, ISNULL(INSERTED.tokenVersion, 1) AS tokenVersion, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
-        WHERE id = @userId
-      `);
-      if (res.recordset && res.recordset[0]) {
-        return normalizeUserRow(res.recordset[0]);
-      }
+  if (!isDatabaseConfigured()) {
+    const inMem = inMemoryUsers.find((u) => u.id === userId);
+    if (inMem) {
+      if (data.fullName) inMem.fullName = data.fullName;
+      if (data.phone) inMem.phone = data.phone;
+      if (data.address) inMem.address = data.address;
+      return inMem;
     }
-  } catch (err) {
-    console.error('Error updating user profile in cloud:', err);
+    return null;
   }
 
-  const inMem = inMemoryUsers.find((u) => u.id === userId);
-  if (inMem) {
-    if (data.fullName) inMem.fullName = data.fullName;
-    if (data.phone) inMem.phone = data.phone;
-    if (data.address) inMem.address = data.address;
-    return inMem;
+  try {
+    return await withCloudRetry(
+      async (pool) => {
+        const req = pool.request();
+        req.input('userId', sql.Int, userId);
+        req.input('fullName', sql.NVarChar(100), data.fullName || '');
+        req.input('phone', sql.NVarChar(20), data.phone || '');
+        req.input('address', sql.NVarChar(255), data.address || '');
+        const res = await req.query(`
+          UPDATE Users 
+          SET fullName = COALESCE(NULLIF(@fullName, ''), fullName),
+              phone = COALESCE(NULLIF(@phone, ''), phone),
+              address = COALESCE(NULLIF(@address, ''), address)
+          OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.email, INSERTED.phone, INSERTED.address, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, ISNULL(INSERTED.tokenVersion, 1) AS tokenVersion, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
+          WHERE id = @userId
+        `);
+        if (res.recordset && res.recordset[0]) {
+          return normalizeUserRow(res.recordset[0]);
+        }
+        return null;
+      },
+      { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+    );
+  } catch (err) {
+    console.error('Error updating user profile in cloud:', err);
+    if (err instanceof DatabaseUnavailableError) throw err;
+    throw new DatabaseUnavailableError();
   }
-  return null;
 }
 
 export async function getInternalUsers(): Promise<User[]> {
@@ -3367,51 +3537,50 @@ export async function getCouponByCode(code: string): Promise<Coupon | null> {
   const clean = (code || '').trim().toUpperCase();
   if (!clean) return null;
 
-  const pool = await getCloudPool();
-  if (!pool) {
-    throw new Error('Chưa thể kết nối tới cơ sở dữ liệu SQL Server');
-  }
-
-  const req = pool.request();
-  req.input('code', sql.NVarChar(50), clean);
-  const res = await req.query(`
-    SELECT TOP 1 id, code, name, description, discountType, 
-           CAST(discountValue AS BIGINT) AS discountValue, 
-           CAST(minOrderAmount AS BIGINT) AS minOrderAmount, 
-           CAST(maxDiscountAmount AS BIGINT) AS maxDiscountAmount,
-           requiresVietQR, forNewUserOnly, badge, minTier, 
-           expiryDate, usageLimit, usedCount, categoryExclusive, 
-           isOneTimeUse, isActive, couponType, createdAt
-    FROM Coupons WITH (NOLOCK)
-    WHERE UPPER(code) = UPPER(@code)
-  `);
-  if (res.recordset && res.recordset[0]) {
-    const r = res.recordset[0];
-    return {
-      id: r.id,
-      code: r.code,
-      name: r.name,
-      description: r.description || '',
-      discountType: r.discountType === 'percentage' ? 'percentage' : 'fixed',
-      discountValue: Number(r.discountValue) || 0,
-      minOrderAmount: Number(r.minOrderAmount) || 0,
-      maxDiscountAmount: r.maxDiscountAmount != null ? Number(r.maxDiscountAmount) : undefined,
-      requiresVietQR: Boolean(r.requiresVietQR),
-      forNewUserOnly: Boolean(r.forNewUserOnly),
-      badge: r.badge || undefined,
-      minTier: r.minTier || undefined,
-      expiryDate: r.expiryDate || undefined,
-      usageLimit: Number(r.usageLimit) || 100,
-      usedCount: Number(r.usedCount) || 0,
-      categoryExclusive: r.categoryExclusive || 'all',
-      isOneTimeUse: Boolean(r.isOneTimeUse),
-      isActive: r.isActive !== false && r.isActive !== 0,
-      couponType: r.couponType || 'food_discount',
-      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : undefined,
-    };
-  }
-
-  return null;
+  return await withCloudRetry(
+    async (pool) => {
+      const req = pool.request();
+      req.input('code', sql.NVarChar(50), clean);
+      const res = await req.query(`
+        SELECT TOP 1 id, code, name, description, discountType, 
+               CAST(discountValue AS BIGINT) AS discountValue, 
+               CAST(minOrderAmount AS BIGINT) AS minOrderAmount, 
+               CAST(maxDiscountAmount AS BIGINT) AS maxDiscountAmount,
+               requiresVietQR, forNewUserOnly, badge, minTier, 
+               expiryDate, usageLimit, usedCount, categoryExclusive, 
+               isOneTimeUse, isActive, couponType, createdAt
+        FROM Coupons WITH (NOLOCK)
+        WHERE UPPER(code) = UPPER(@code)
+      `);
+      if (res.recordset && res.recordset[0]) {
+        const r = res.recordset[0];
+        return {
+          id: r.id,
+          code: r.code,
+          name: r.name,
+          description: r.description || '',
+          discountType: r.discountType === 'percentage' ? 'percentage' : 'fixed',
+          discountValue: Number(r.discountValue) || 0,
+          minOrderAmount: Number(r.minOrderAmount) || 0,
+          maxDiscountAmount: r.maxDiscountAmount != null ? Number(r.maxDiscountAmount) : undefined,
+          requiresVietQR: Boolean(r.requiresVietQR),
+          forNewUserOnly: Boolean(r.forNewUserOnly),
+          badge: r.badge || undefined,
+          minTier: r.minTier || undefined,
+          expiryDate: r.expiryDate || undefined,
+          usageLimit: Number(r.usageLimit) || 100,
+          usedCount: Number(r.usedCount) || 0,
+          categoryExclusive: r.categoryExclusive || 'all',
+          isOneTimeUse: Boolean(r.isOneTimeUse),
+          isActive: r.isActive !== false && r.isActive !== 0,
+          couponType: r.couponType || 'food_discount',
+          createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : undefined,
+        };
+      }
+      return null;
+    },
+    { maxRetries: 1, backoffMs: 300, throwIfUnavailable: true }
+  );
 }
 
 export async function createCoupon(data: Coupon): Promise<Coupon> {
@@ -3546,11 +3715,10 @@ export interface StoredCartItem {
 // Fallback khi không kết nối được SQL Server (key = `${userId}_${branchId}`)
 const inMemoryCarts = new Map<string, StoredCartItem[]>();
 
-let cartTablesPromise: Promise<void> | null = null;
 async function ensureCartTables(pool: any): Promise<void> {
   if (!pool) return;
-  if (cartTablesPromise) return cartTablesPromise;
-  cartTablesPromise = (async () => {
+  if (globalThis._sqlCartTablesPromise) return globalThis._sqlCartTablesPromise;
+  globalThis._sqlCartTablesPromise = (async () => {
     try {
       await pool.request().query(`
         IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'Cart')
@@ -3595,12 +3763,12 @@ async function ensureCartTables(pool: any): Promise<void> {
         END;
       `);
     } catch (err: any) {
-      cartTablesPromise = null;
+      globalThis._sqlCartTablesPromise = null;
       console.warn('Cart schema check note:', err.message);
       throw err;
     }
   })();
-  return cartTablesPromise;
+  return globalThis._sqlCartTablesPromise;
 }
 
 /**
@@ -3706,7 +3874,6 @@ export async function replaceUserCartItems(
 import type { RestaurantTable, AdminLog } from '@/types';
 import crypto from 'crypto';
 
-let dineInSchemaEnsured = false;
 const inMemoryTables: RestaurantTable[] = [
   { id: 1, branchId: 1, tableNumber: 'B01', tableName: 'Bàn 01 - Tầng 1', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
   { id: 2, branchId: 1, tableNumber: 'B02', tableName: 'Bàn 02 - Tầng 1', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
@@ -3715,51 +3882,59 @@ const inMemoryTables: RestaurantTable[] = [
 const inMemoryAdminLogs: AdminLog[] = [];
 
 export async function ensureDineInAndLogSchema(): Promise<void> {
-  if (dineInSchemaEnsured) return;
-  try {
-    const pool = await getCloudPool();
-    if (!pool) return;
-    await pool.request().query(`
-      IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='RestaurantTables' AND xtype='U')
-      CREATE TABLE RestaurantTables (
-        id INT IDENTITY(1,1) PRIMARY KEY,
-        branchId INT NOT NULL DEFAULT 1,
-        tableNumber NVARCHAR(20) NOT NULL,
-        tableName NVARCHAR(100) NOT NULL,
-        capacity INT NOT NULL DEFAULT 4,
-        qrToken NVARCHAR(64) NOT NULL,
-        isActive BIT NOT NULL DEFAULT 1,
-        createdAt DATETIME NOT NULL DEFAULT GETDATE()
-      );
-      UPDATE RestaurantTables
-      SET qrToken = LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', ''))
-      WHERE qrToken LIKE 'nn-b[12]-t0[1-9]';
-      IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='AdminLogs' AND xtype='U')
-      CREATE TABLE AdminLogs (
-        id INT IDENTITY(1,1) PRIMARY KEY,
-        adminId INT NULL,
-        adminName NVARCHAR(150) NOT NULL,
-        adminRole NVARCHAR(50) NOT NULL,
-        branchId INT NULL,
-        action NVARCHAR(80) NOT NULL,
-        targetType NVARCHAR(50) NOT NULL,
-        targetId NVARCHAR(80) NULL,
-        details NVARCHAR(MAX) NULL,
-        createdAt DATETIME NOT NULL DEFAULT GETDATE()
-      );
-      IF COL_LENGTH('Orders', 'orderType') IS NULL
-        ALTER TABLE Orders ADD orderType NVARCHAR(20) NOT NULL DEFAULT 'online';
-      IF COL_LENGTH('Orders', 'tableId') IS NULL
-        ALTER TABLE Orders ADD tableId INT NULL;
-      IF COL_LENGTH('Orders', 'tableName') IS NULL
-        ALTER TABLE Orders ADD tableName NVARCHAR(100) NULL;
-      IF COL_LENGTH('Orders', 'freeshipCouponCode') IS NULL
-        ALTER TABLE Orders ADD freeshipCouponCode NVARCHAR(50) NULL;
-    `);
-    dineInSchemaEnsured = true;
-  } catch (err) {
-    console.error('ensureDineInAndLogSchema error:', err);
-  }
+  if (globalThis._sqlDineInSchemaEnsured) return;
+  if (globalThis._sqlDineInSchemaPromise) return globalThis._sqlDineInSchemaPromise;
+  globalThis._sqlDineInSchemaPromise = (async () => {
+    try {
+      const pool = await getCloudPool();
+      if (!pool) {
+        globalThis._sqlDineInSchemaPromise = null;
+        return;
+      }
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='RestaurantTables' AND xtype='U')
+        CREATE TABLE RestaurantTables (
+          id INT IDENTITY(1,1) PRIMARY KEY,
+          branchId INT NOT NULL DEFAULT 1,
+          tableNumber NVARCHAR(20) NOT NULL,
+          tableName NVARCHAR(100) NOT NULL,
+          capacity INT NOT NULL DEFAULT 4,
+          qrToken NVARCHAR(64) NOT NULL,
+          isActive BIT NOT NULL DEFAULT 1,
+          createdAt DATETIME NOT NULL DEFAULT GETDATE()
+        );
+        UPDATE RestaurantTables
+        SET qrToken = LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', ''))
+        WHERE qrToken LIKE 'nn-b[12]-t0[1-9]';
+        IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='AdminLogs' AND xtype='U')
+        CREATE TABLE AdminLogs (
+          id INT IDENTITY(1,1) PRIMARY KEY,
+          adminId INT NULL,
+          adminName NVARCHAR(150) NOT NULL,
+          adminRole NVARCHAR(50) NOT NULL,
+          branchId INT NULL,
+          action NVARCHAR(80) NOT NULL,
+          targetType NVARCHAR(50) NOT NULL,
+          targetId NVARCHAR(80) NULL,
+          details NVARCHAR(MAX) NULL,
+          createdAt DATETIME NOT NULL DEFAULT GETDATE()
+        );
+        IF COL_LENGTH('Orders', 'orderType') IS NULL
+          ALTER TABLE Orders ADD orderType NVARCHAR(20) NOT NULL DEFAULT 'online';
+        IF COL_LENGTH('Orders', 'tableId') IS NULL
+          ALTER TABLE Orders ADD tableId INT NULL;
+        IF COL_LENGTH('Orders', 'tableName') IS NULL
+          ALTER TABLE Orders ADD tableName NVARCHAR(100) NULL;
+        IF COL_LENGTH('Orders', 'freeshipCouponCode') IS NULL
+          ALTER TABLE Orders ADD freeshipCouponCode NVARCHAR(50) NULL;
+      `);
+      globalThis._sqlDineInSchemaEnsured = true;
+    } catch (err) {
+      globalThis._sqlDineInSchemaPromise = null;
+      console.error('ensureDineInAndLogSchema error:', err);
+    }
+  })();
+  return globalThis._sqlDineInSchemaPromise;
 }
 
 export async function logAdminAction(entry: Omit<AdminLog, 'id' | 'createdAt'>): Promise<void> {

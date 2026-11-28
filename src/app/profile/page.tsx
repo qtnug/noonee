@@ -153,8 +153,20 @@ function ProfileContent() {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setPassError('Mật khẩu mới phải có độ dài từ 6 ký tự trở lên');
+    if (newPassword.length < 8) {
+      setPassError('Mật khẩu mới phải có độ dài tối thiểu 8 ký tự');
+      return;
+    }
+
+    const hasUpperCase = /[A-Z]/.test(newPassword);
+    const hasLowerCase = /[a-z]/.test(newPassword);
+    const hasNumbers = /\d/.test(newPassword);
+    const hasSpecial = /[!@#$%^&*(),.?":{}|<>]/.test(newPassword);
+
+    if (!hasUpperCase || !hasLowerCase || !hasNumbers || !hasSpecial) {
+      setPassError(
+        'Mật khẩu mới phải chứa ít nhất 1 chữ hoa, 1 chữ thường, 1 chữ số và 1 ký tự đặc biệt'
+      );
       return;
     }
 
@@ -1018,7 +1030,7 @@ function ProfileContent() {
                   type={showPassword ? 'text' : 'password'}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
+                  placeholder="Tối thiểu 8 ký tự (chữ hoa, thường, số, ký tự đặc biệt)"
                   className="w-full h-11 px-3.5 bg-white border border-[#dddddd] rounded-[8px] text-[13px] text-[#181d26] focus:outline-none focus:border-[#A30029] focus:ring-1 focus:ring-[#A30029] transition"
                   required
                 />

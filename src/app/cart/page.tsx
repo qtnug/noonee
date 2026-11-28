@@ -93,7 +93,7 @@ export default function CartPage() {
                       {/* Item Note */}
                       {item.note && (
                         <p className="text-[11px] sm:text-[12px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block italic line-clamp-1">
-                          Ghi chú: "{item.note}"
+                          Ghi chú: &ldquo;{item.note}&rdquo;
                         </p>
                       )}
 

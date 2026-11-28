@@ -9,6 +9,7 @@ import {
   getGroupOrderByCode,
   completeGroupOrder,
   getCouponByCode,
+  isDatabaseError,
 } from '@/lib/db';
 import { formatVND, generateOrderCode, maskPhoneNumber } from '@/lib/utils';
 import { normalizeBranchId } from '@/lib/cartUtils';
@@ -72,6 +73,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, data: orders });
   } catch (error: any) {
     console.error('Error fetching orders:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi tải danh sách đơn hàng' }, { status: 500 });
   }
 }
@@ -288,6 +295,13 @@ export async function POST(request: NextRequest) {
         ]);
       } catch (err: any) {
         console.error('Error fetching coupon or user stats for order creation:', err);
+        return NextResponse.json(
+          {
+            success: false,
+            message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn khi kiểm tra mã ưu đãi. Vui lòng thử lại sau.',
+          },
+          { status: isDatabaseError(err) ? 503 : 500 }
+        );
       }
 
       const userTier = getMembershipTier(spendingStats.totalSpent).tier;
@@ -409,6 +423,12 @@ export async function POST(request: NextRequest) {
     );
   } catch (error: any) {
     console.error('Error in POST /api/orders:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi hệ thống khi tạo đơn hàng' }, { status: 500 });
   }
 }

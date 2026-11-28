@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateCoupon } from '@/lib/coupons';
-import { hasUserPaidFirstVietqr, hasUserUsedCoupon, getUserSpendingStats, getCouponByCode } from '@/lib/db';
+import { hasUserPaidFirstVietqr, hasUserUsedCoupon, getUserSpendingStats, getCouponByCode, isDatabaseError } from '@/lib/db';
 import { getMembershipTier } from '@/lib/membership';
 import { authenticateRequest } from '@/lib/auth';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
@@ -66,8 +66,11 @@ export async function POST(request: NextRequest) {
     } catch (dbErr: any) {
       console.error('Error fetching coupon from DB in validate route:', dbErr);
       return NextResponse.json(
-        { success: false, message: dbErr?.message || 'Lỗi kết nối cơ sở dữ liệu khi kiểm tra mã giảm giá' },
-        { status: 500 }
+        {
+          success: false,
+          message: 'Không thể kết nối cơ sở dữ liệu khi kiểm tra mã giảm giá. Vui lòng thử lại sau.',
+        },
+        { status: isDatabaseError(dbErr) ? 503 : 500 }
       );
     }
 
@@ -111,8 +114,14 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Coupon validation error:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
-      { success: false, message: error?.message || 'Đã xảy ra lỗi khi kiểm tra mã giảm giá' },
+      { success: false, message: 'Đã xảy ra lỗi khi kiểm tra mã giảm giá' },
       { status: 500 }
     );
   }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRandomCouponCode } from '@/lib/coupons';
-import { getCoupons, createCoupon, deleteCoupon } from '@/lib/db';
+import { getCoupons, createCoupon, deleteCoupon, isDatabaseError } from '@/lib/db';
 import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 import { Coupon } from '@/types';
 
@@ -19,8 +19,14 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error fetching coupons:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
-      { success: false, message: error?.message || 'Lỗi khi tải danh sách mã giảm giá từ cơ sở dữ liệu' },
+      { success: false, message: 'Lỗi khi tải danh sách mã giảm giá từ cơ sở dữ liệu' },
       { status: 500 }
     );
   }
@@ -108,6 +114,12 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error creating coupon:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Lỗi máy chủ khi tạo mã giảm giá' },
       { status: 500 }
@@ -144,6 +156,12 @@ export async function DELETE(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error deleting coupon:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Lỗi máy chủ khi xóa mã giảm giá' },
       { status: 500 }

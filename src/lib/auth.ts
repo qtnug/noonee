@@ -2,6 +2,9 @@ import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { User, UserRole } from '@/types';
 import { getUserById } from '@/lib/db';
+import { AuthError, resolveLiveUserWithFetcher, shouldClearAuthCookieOnStatus } from '@/lib/authHelpers';
+
+export { AuthError, shouldClearAuthCookieOnStatus };
 
 const JWT_EXPIRES_IN = '7d';
 
@@ -106,19 +109,7 @@ export function requireAdmin(request: NextRequest): JwtPayload {
  */
 export async function resolveLiveUser(request: NextRequest): Promise<User> {
   const payload = requireAuth(request);
-  const liveUser = await getUserById(payload.userId);
-  if (!liveUser) {
-    throw new AuthError('Tài khoản không còn tồn tại trong hệ thống', 401);
-  }
-  if (liveUser.isActive === false) {
-    throw new AuthError('Tài khoản của bạn hiện đang bị tạm khóa', 403);
-  }
-  const tokenVer = payload.tokenVersion ?? 1;
-  const liveVer = liveUser.tokenVersion ?? 1;
-  if (tokenVer !== liveVer) {
-    throw new AuthError('Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại', 401);
-  }
-  return liveUser;
+  return resolveLiveUserWithFetcher(payload, getUserById);
 }
 
 /**
@@ -130,16 +121,4 @@ export async function resolveLiveAdmin(request: NextRequest): Promise<User> {
     throw new AuthError('Bạn không có quyền truy cập chức năng này (yêu cầu quyền Tổng quản lý)', 403);
   }
   return liveUser;
-}
-
-/**
- * Custom auth error with HTTP status code
- */
-export class AuthError extends Error {
-  status: number;
-  constructor(message: string, status: number = 401) {
-    super(message);
-    this.name = 'AuthError';
-    this.status = status;
-  }
 }

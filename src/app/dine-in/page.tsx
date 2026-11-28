@@ -69,6 +69,11 @@ function DineInContent() {
   const [payCfg, setPayCfg] = useState({ bankName: '', accountNo: '', accountName: '', simulationEnabled: false });
 
   useEffect(() => {
+    if (!tableParam || !token) {
+      setTableErr('Vui lòng quét mã QR tại bàn để bắt đầu gọi món.');
+      return;
+    }
+
     const init = async () => {
       try {
         const [tRes, cRes, pRes, payRes] = await Promise.all([

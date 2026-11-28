@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserById, getUserSpendingStats, updateUserProfile } from '@/lib/db';
+import { getUserById, getUserSpendingStats, updateUserProfile, isDatabaseError } from '@/lib/db';
 import { getMembershipTier } from '@/lib/membership';
-import { resolveLiveUser, AuthError } from '@/lib/auth';
+import { resolveLiveUser, AuthError, shouldClearAuthCookieOnStatus } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         const errRes = NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
-        if (authErr.status === 401 || authErr.status === 403) {
+        if (shouldClearAuthCookieOnStatus(authErr.status)) {
           errRes.cookies.delete('auth_token');
         }
         return errRes;
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     }
 
     const [user, stats] = await Promise.all([
-      getUserById(targetUserId),
+      targetUserId === authUser.id ? Promise.resolve(authUser) : getUserById(targetUserId),
       getUserSpendingStats(targetUserId),
     ]);
 
@@ -69,6 +69,12 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Profile GET error:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi lấy thông tin tài khoản' },
       { status: 500 }
@@ -84,7 +90,7 @@ export async function PATCH(request: NextRequest) {
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         const errRes = NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
-        if (authErr.status === 401 || authErr.status === 403) {
+        if (shouldClearAuthCookieOnStatus(authErr.status)) {
           errRes.cookies.delete('auth_token');
         }
         return errRes;
@@ -138,6 +144,12 @@ export async function PATCH(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Profile PATCH error:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi cập nhật thông tin cá nhân' },
       { status: 500 }

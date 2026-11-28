@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getReviewsByProduct, upsertReview, hasUserOrderedProduct, getUserReview } from '@/lib/db';
+import { getReviewsByProduct, upsertReview, hasUserOrderedProduct, getUserReview, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { authenticateRequest, resolveLiveUser, AuthError } from '@/lib/auth';
 
@@ -44,6 +44,12 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error fetching reviews:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi lấy đánh giá món ăn' }, { status: 500 });
   }
 }
@@ -131,6 +137,12 @@ export async function POST(request: NextRequest) {
     );
   } catch (error: any) {
     console.error('Error submitting review:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi gửi đánh giá' }, { status: 500 });
   }
 }

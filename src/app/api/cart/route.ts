@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserCartItems, replaceUserCartItems } from '@/lib/db';
+import { getUserCartItems, replaceUserCartItems, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { sanitizeIncomingCart, hydrateCart } from '@/lib/cartServer';
 import { normalizeBranchId } from '@/lib/cartUtils';
@@ -9,6 +9,12 @@ export const dynamic = 'force-dynamic';
 function handleError(err: unknown, fallbackMessage: string) {
   if (err instanceof AuthError) {
     return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+  }
+  if (isDatabaseError(err)) {
+    return NextResponse.json(
+      { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+      { status: 503 }
+    );
   }
   console.error(fallbackMessage, err);
   return NextResponse.json({ success: false, message: fallbackMessage }, { status: 500 });

@@ -24,10 +24,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/user/profile', { cache: 'no-store' })
+    fetch('/api/auth/session', { cache: 'no-store' })
       .then(async (response) => response.ok ? response.json() : null)
       .then((data) => {
-        if (active) setUser(data?.success ? data.data.user : null);
+        if (active) setUser(data?.success && data?.authenticated ? data.user : null);
       })
       .catch(() => { if (active) setUser(null); })
       .finally(() => { if (active) setIsLoading(false); });

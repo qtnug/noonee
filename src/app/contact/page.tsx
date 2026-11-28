@@ -131,11 +131,12 @@ function ContactChatContent() {
     return list;
   }, [userOrders, urlOrderCode, orderCode]);
 
-  // Fetch messages from Support API for this specific orderCode
+  // Fetch messages from Support API for this specific orderCode (only when authenticated)
   const fetchMessages = async (isInitialOrManual = false) => {
-    if (!orderCode) return;
+    if (!user || !orderCode) return;
     try {
       const res = await fetch(`/api/support?orderCode=${encodeURIComponent(orderCode)}`);
+      if (!res.ok) return;
       const data = await res.json();
       if (data.success && Array.isArray(data.data)) {
         const incoming: SupportMessage[] = data.data;
@@ -171,10 +172,11 @@ function ContactChatContent() {
     }
   };
 
-  // Poll messages every 3.5s when orderCode is active
+  // Poll messages every 3.5s when user is authenticated and orderCode is active
   useEffect(() => {
-    if (!orderCode) {
+    if (!user || !orderCode) {
       setMessages([]);
+      setLoadingMessages(false);
       return;
     }
     setLoadingMessages(true);
@@ -183,7 +185,7 @@ function ContactChatContent() {
       fetchMessages(false);
     }, 3500);
     return () => clearInterval(interval);
-  }, [orderCode]);
+  }, [user?.id, orderCode]);
 
   // Handle dropdown change
   const handleDropdownChange = (val: string) => {

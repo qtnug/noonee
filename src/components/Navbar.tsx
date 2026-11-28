@@ -71,8 +71,13 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Support unread notifications check (STT 4)
+  // Support unread notifications check (STT 4) - only poll when authenticated
   useEffect(() => {
+    if (!user?.id) {
+      setHasUnreadSupport(false);
+      return;
+    }
+
     const checkSupport = async () => {
       try {
         if (pathname === '/contact') {
@@ -84,6 +89,7 @@ export default function Navbar() {
         }
 
         const res = await fetch('/api/support');
+        if (!res.ok) return;
         const data = await res.json();
         if (data.success && Array.isArray(data.data)) {
           const lastViewed = Number(localStorage.getItem('noonee_last_viewed_support') || '0');
@@ -98,27 +104,32 @@ export default function Navbar() {
     checkSupport();
     const interval = setInterval(checkSupport, 6000);
     return () => clearInterval(interval);
-  }, [pathname]);
+  }, [pathname, user?.id]);
 
-  // Fetch updated wallet balance for user (STT 15)
+  // Sync wallet balance from AuthContext and refresh only when user menu opens (avoid duplicate mount fetch)
   useEffect(() => {
-    if (user?.id) {
-      fetch(`/api/user/profile?userId=${user.id}`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success && data.data?.user?.walletBalance !== undefined) {
-            setWalletBalance(Number(data.data.user.walletBalance) || 0);
-          } else if (user.walletBalance !== undefined) {
-            setWalletBalance(Number(user.walletBalance) || 0);
-          }
-        })
-        .catch(() => {
-          if (user.walletBalance !== undefined) {
-            setWalletBalance(Number(user.walletBalance) || 0);
-          }
-        });
+    if (!user?.id) {
+      setWalletBalance(0);
+      return;
     }
-  }, [user, userMenuOpen]);
+    if (user.walletBalance !== undefined) {
+      setWalletBalance(Number(user.walletBalance) || 0);
+    }
+    if (!userMenuOpen) return;
+
+    let active = true;
+    fetch(`/api/user/profile?userId=${user.id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.success && data.data?.user?.walletBalance !== undefined) {
+          setWalletBalance(Number(data.data.user.walletBalance) || 0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.walletBalance, userMenuOpen]);
 
   // Hide on admin and standalone QR dine-in pages
   if (pathname.startsWith('/admin') || pathname.startsWith('/dine-in')) {

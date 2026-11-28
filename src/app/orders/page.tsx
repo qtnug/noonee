@@ -55,7 +55,7 @@ export default function OrdersLookupPage() {
 
     const q = searchQuery.trim().replace(/^#+/, '');
     if (!user) {
-      router.push(`/orders/${encodeURIComponent(q)}`);
+      router.push(`/login?redirect=${encodeURIComponent(`/orders/${q}`)}`);
       return;
     }
 
@@ -165,7 +165,7 @@ export default function OrdersLookupPage() {
             </div>
 
             <div className="pt-4 border-t border-[#dddddd] space-y-2">
-              <span className="text-[12px] text-[#9297a0] block">Hoặc tra cứu nhanh đơn hàng vãng lai bằng mã:</span>
+              <span className="text-[12px] text-[#9297a0] block">Đã có mã đơn? Nhập mã để đăng nhập & mở chi tiết đơn:</span>
               <form onSubmit={handleManualSearch} className="flex gap-2">
                 <input
                   type="text"
@@ -178,7 +178,7 @@ export default function OrdersLookupPage() {
                   type="submit"
                   className="h-10 px-4 bg-[#181d26] hover:bg-[#333840] text-white text-[13px] font-medium rounded-[6px] transition cursor-pointer"
                 >
-                  Tra cứu
+                  Đăng nhập & Xem
                 </button>
               </form>
             </div>

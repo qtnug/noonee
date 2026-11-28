@@ -29,7 +29,7 @@ import { useAuth } from '@/context/AuthContext';
 export default function OrderTrackingPage() {
   const params = useParams();
   const orderCode = params.orderCode as string;
-  const { user, getAuthHeader } = useAuth();
+  const { user, isLoading: authLoading, getAuthHeader } = useAuth();
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
@@ -62,6 +62,11 @@ export default function OrderTrackingPage() {
     return Array.from(map.values());
   }, [order?.items]);
 
+  const reviewProductIdsKey = React.useMemo(
+    () => uniqueReviewableItems.map((it) => it.productId).join(','),
+    [uniqueReviewableItems]
+  );
+
   // Per-item review state
   const [reviewRatings, setReviewRatings] = useState<{ [key: number]: number }>({});
   const [reviewComments, setReviewComments] = useState<{ [key: number]: string }>({});
@@ -69,9 +74,11 @@ export default function OrderTrackingPage() {
   const [editingItem, setEditingItem] = useState<{ [key: number]: boolean }>({});
   const [reviewSubmitting, setReviewSubmitting] = useState<{ [key: number]: boolean }>({});
 
-  const fetchOrder = async () => {
+  const fetchOrder = React.useCallback(async () => {
+    if (!user || !orderCode) return;
     try {
       const res = await fetch(`/api/orders/${orderCode}`);
+      if (!res.ok) return;
       const data = await res.json();
       if (data.success) {
         setOrder(data.data);
@@ -81,13 +88,25 @@ export default function OrderTrackingPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [orderCode, user]);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setOrder(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     fetchOrder();
+  }, [authLoading, user?.id, orderCode, fetchOrder]);
+
+  useEffect(() => {
+    if (authLoading || !user || !orderCode) return;
+    if (order?.status === 'Completed' || order?.status === 'Cancelled') return;
     const timer = setInterval(fetchOrder, 5000);
     return () => clearInterval(timer);
-  }, [orderCode]);
+  }, [authLoading, user?.id, orderCode, order?.status, fetchOrder]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -98,12 +117,13 @@ export default function OrderTrackingPage() {
     }
   }, []);
 
-  // Fetch reviews for unique items in this order
-  const fetchOrderReviews = async () => {
-    if (!uniqueReviewableItems.length || !orderCode) return;
+  // Fetch reviews for unique items in this order once completed
+  const fetchOrderReviews = React.useCallback(async () => {
+    if (!user || order?.status !== 'Completed' || !uniqueReviewableItems.length || !orderCode) return;
     for (const item of uniqueReviewableItems) {
       try {
         const res = await fetch(`/api/reviews?productId=${item.productId}&orderCode=${orderCode}`);
+        if (!res.ok) continue;
         const data = await res.json();
         if (data.success && data.data?.userReview) {
           setExistingReviews((prev) => ({ ...prev, [item.productId]: data.data.userReview }));
@@ -114,19 +134,20 @@ export default function OrderTrackingPage() {
         console.error(e);
       }
     }
-  };
+  }, [user?.id, order?.status, orderCode, reviewProductIdsKey]);
 
   useEffect(() => {
-    if (uniqueReviewableItems.length > 0) {
+    if (user && order?.status === 'Completed' && reviewProductIdsKey) {
       fetchOrderReviews();
     }
-  }, [order?.status, orderCode, uniqueReviewableItems]);
+  }, [user?.id, order?.status, orderCode, reviewProductIdsKey, fetchOrderReviews]);
 
   // Support chat fetch
-  const fetchChatMessages = async () => {
-    if (!orderCode) return;
+  const fetchChatMessages = React.useCallback(async () => {
+    if (!user || !orderCode) return;
     try {
       const res = await fetch(`/api/support?orderCode=${orderCode}`);
+      if (!res.ok) return;
       const data = await res.json();
       if (data.success) {
         setMessages(data.data || []);
@@ -134,32 +155,24 @@ export default function OrderTrackingPage() {
     } catch (e) {
       console.error(e);
     }
-  };
+  }, [user, orderCode]);
 
   useEffect(() => {
-    if (showChat) {
+    if (showChat && user && orderCode) {
       fetchChatMessages();
       const interval = setInterval(fetchChatMessages, 3500);
       return () => clearInterval(interval);
     }
-  }, [showChat, orderCode]);
+  }, [showChat, user?.id, orderCode, fetchChatMessages]);
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatText.trim()) return;
+    if (!chatText.trim() || !user) return;
 
     setIsSendingChat(true);
     try {
-      let customerName = order?.customerName || 'Khách hàng';
-      let userId = order?.userId;
-      try {
-        const stored = localStorage.getItem('noonee_customer');
-        if (stored) {
-          const u = JSON.parse(stored);
-          if (u.fullName) customerName = u.fullName;
-          if (u.id) userId = u.id;
-        }
-      } catch {}
+      const customerName = user.fullName || user.username || order?.customerName || 'Khách hàng';
+      const userId = user.id || order?.userId;
 
       const res = await fetch('/api/support', {
         method: 'POST',
@@ -197,16 +210,8 @@ export default function OrderTrackingPage() {
 
     setReviewSubmitting((prev) => ({ ...prev, [productId]: true }));
     try {
-      let customerName = user?.fullName || order?.customerName || 'Khách hàng';
-      let userId = user?.id || order?.userId;
-      try {
-        const stored = localStorage.getItem('noonee_customer');
-        if (stored) {
-          const u = JSON.parse(stored);
-          if (u.fullName) customerName = u.fullName;
-          if (u.id) userId = u.id;
-        }
-      } catch {}
+      const customerName = user?.fullName || user?.username || order?.customerName || 'Khách hàng';
+      const userId = user?.id || order?.userId;
 
       const authHeaders = getAuthHeader ? getAuthHeader() : {};
       const res = await fetch('/api/reviews', {
@@ -265,11 +270,33 @@ export default function OrderTrackingPage() {
     }
   };
 
-  if (loading) {
+  if (loading || authLoading) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
         <Loader2 className="w-8 h-8 animate-spin text-[#A30029] mx-auto" />
         <p className="text-[14px] text-[#41454d]">Đang tải trạng thái đơn hàng...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
+        <h2 className="text-xl font-bold text-[#181d26]">Vui lòng đăng nhập để xem đơn hàng</h2>
+        <p className="text-[13px] text-[#41454d]">
+          Để bảo vệ thông tin đơn hàng <strong>#{orderCode}</strong>, bạn cần đăng nhập bằng tài khoản đã đặt đơn.
+        </p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <Link
+            href={`/login?redirect=${encodeURIComponent(`/orders/${orderCode}`)}`}
+            className="px-5 py-2.5 bg-[#A30029] hover:bg-[#850021] text-white text-[13px] font-semibold rounded-[6px] transition"
+          >
+            Đăng nhập ngay
+          </Link>
+          <Link href="/orders" className="text-[13px] text-[#A30029] hover:underline">
+            Quay lại danh sách đơn hàng
+          </Link>
+        </div>
       </div>
     );
   }
@@ -634,7 +661,7 @@ export default function OrderTrackingPage() {
 
                   {item.note && (
                     <div className="text-[12px] text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded border border-amber-200 inline-block">
-                      <strong>Ghi chú bếp:</strong> "{item.note}"
+                      <strong>Ghi chú bếp:</strong> &ldquo;{item.note}&rdquo;
                     </div>
                   )}
 
@@ -734,7 +761,7 @@ export default function OrderTrackingPage() {
                           </span>
                         </div>
                         <p className="text-[13px] text-[#181d26] italic">
-                          "{existing.comment}"
+                          &ldquo;{existing.comment}&rdquo;
                         </p>
                         <div className="pt-2 flex items-center justify-between">
                           <span className="text-[11px] text-[#9297a0]">

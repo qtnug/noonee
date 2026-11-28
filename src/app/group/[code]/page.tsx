@@ -30,6 +30,7 @@ import { formatVND } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { useBranch } from '@/context/BranchContext';
 import { calculateGroupDiscount, MIN_GROUP_MEMBERS } from '@/lib/groupOrder';
+import { formatToppingsText } from '@/lib/cartUtils';
 
 export default function GroupOrderRoomPage({
   params,
@@ -97,14 +98,18 @@ export default function GroupOrderRoomPage({
     }
   }, [code]);
 
-  // Initial load and polling every 2.5s
+  // Initial load and polling every 2.5s (stop polling when completed)
   useEffect(() => {
     fetchGroupData(true);
+  }, [fetchGroupData]);
+
+  useEffect(() => {
+    if (group?.status === 'completed') return;
     const interval = setInterval(() => {
       fetchGroupData(false);
     }, 2500);
     return () => clearInterval(interval);
-  }, [fetchGroupData]);
+  }, [fetchGroupData, group?.status]);
 
   // Check if current user is in group members
   useEffect(() => {
@@ -615,9 +620,7 @@ export default function GroupOrderRoomPage({
 
                               {it.toppings && (
                                 <p className="text-[11px] text-[#555a64] truncate">
-                                  Topping: {typeof it.toppings === 'string' && it.toppings.startsWith('[')
-                                    ? JSON.parse(it.toppings).map((t: any) => t.name).join(', ')
-                                    : it.toppings}
+                                  Topping: {formatToppingsText(it.toppings)}
                                 </p>
                               )}
                             </div>

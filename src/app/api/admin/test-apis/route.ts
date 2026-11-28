@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCategories } from '@/lib/db';
+import { checkDatabaseHealth } from '@/lib/db';
 import { getGoongApiKey } from '@/lib/goong';
 import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 
@@ -32,21 +32,31 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
     const meta = { id: 'database', name: 'Microsoft SQL Server (Database)', category: 'Database' };
     const start = Date.now();
     try {
-      const cats = await getCategories();
+      const health = await checkDatabaseHealth();
+      const latencyMs = Date.now() - start;
+      if (health.connected) {
+        return makeResult(meta, {
+          status: 'online',
+          latencyMs,
+          statusCode: 200,
+          details: `Kết nối trực tiếp ổn định (${health.categoryCount} danh mục, ${health.productCount} món, ${health.orderCount} đơn).`,
+          endpoint: health.host,
+        });
+      }
       return makeResult(meta, {
-        status: 'online',
-        latencyMs: Date.now() - start,
-        statusCode: 200,
-        details: `Truy vấn thành công ${cats.length} danh mục. Kết nối cơ sở dữ liệu ổn định.`,
-        endpoint: process.env.SQLSERVER_HOST || 'Configured SQL Server',
+        status: 'offline',
+        latencyMs,
+        statusCode: 503,
+        details: health.details,
+        endpoint: health.host,
       });
     } catch {
       return makeResult(meta, {
-        status: 'warning',
+        status: 'offline',
         latencyMs: Date.now() - start,
-        statusCode: 500,
-        details: 'Không thể kết nối CSDL, hệ thống đang dùng bộ nhớ đệm dự phòng.',
-        endpoint: 'SQL Server Database',
+        statusCode: 503,
+        details: 'Không thể kết nối máy chủ SQL Server.',
+        endpoint: process.env.SQLSERVER_HOST || 'SQL Server Database',
       });
     }
   },

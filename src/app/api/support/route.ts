@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSupportMessages, createSupportMessage, getOrderByCode } from '@/lib/db';
+import { getSupportMessages, createSupportMessage, getOrderByCode, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 
@@ -29,6 +29,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, data: messages });
   } catch (error: any) {
     console.error('Error fetching support messages:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi tải tin nhắn hỗ trợ' }, { status: 500 });
   }
 }
@@ -102,6 +108,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, data: newMsg }, { status: 201 });
   } catch (error: any) {
     console.error('Error creating support message:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi gửi tin nhắn hỗ trợ' }, { status: 500 });
   }
 }

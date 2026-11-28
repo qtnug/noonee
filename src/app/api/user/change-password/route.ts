@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserById, updateUserPassword } from '@/lib/db';
+import { getUserById, updateUserPassword, isDatabaseError } from '@/lib/db';
 import { generateToken, resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -97,6 +97,12 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error: any) {
     console.error('Change password error:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi đổi mật khẩu' },
       { status: 500 }
