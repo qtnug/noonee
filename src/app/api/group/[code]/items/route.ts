@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateGroupMemberItem, getProducts } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
+import { computeDineInLinePrice } from '@/lib/orderRules';
+import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,12 +31,21 @@ export async function POST(
 
     const body = await request.json();
     const { memberId, action, item, requesterMemberId } = body;
-    const authUser = authenticateRequest(request);
-    if (!authUser) return NextResponse.json({ success: false, message: 'Vui lòng đăng nhập' }, { status: 401 });
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
+    }
     const { getGroupOrderByCode } = await import('@/lib/db');
     const group = await getGroupOrderByCode(code);
-    const requester = group?.members.find(m => m.userId === authUser.userId);
-    if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) return NextResponse.json({ success: false, message: 'Không có quyền sửa đơn nhóm' }, { status: 403 });
+    const requester = group?.members.find((m) => m.userId === authUser.id);
+    if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) {
+      return NextResponse.json({ success: false, message: 'Không có quyền sửa đơn nhóm' }, { status: 403 });
+    }
 
     if (!memberId) {
       return NextResponse.json(
@@ -67,19 +78,17 @@ export async function POST(
           { status: 400 }
         );
       }
-      
-      let unitPrice = genuineProd.price;
-      // Calculate topping prices
-      if (item.toppings && Array.isArray(item.toppings)) {
-        for (const top of item.toppings) {
-          const matchedTop = genuineProd.toppings?.find((t) => t.id === top.id || t.name === top.name);
-          if (matchedTop) {
-            unitPrice += matchedTop.price;
-          }
-        }
-      }
+
+      const { unitPrice, matchedToppings } = computeDineInLinePrice(genuineProd, item.toppings);
       item.price = unitPrice;
+      item.toppings = matchedToppings;
       item.productName = genuineProd.name;
+      item.quantity = Math.max(1, Math.min(99, Math.floor(Number(item.quantity || 1))));
+      if (item.note) item.note = sanitizeText(String(item.note), 150);
+    }
+    if (action === 'update_qty' && item?.quantity !== undefined) {
+      const q = Math.floor(Number(item.quantity));
+      item.quantity = q <= 0 ? 0 : Math.min(99, q);
     }
 
     const result = await updateGroupMemberItem(code, memberId, action, item || {}, requester.id);

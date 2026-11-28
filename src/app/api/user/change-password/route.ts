@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { updateUserPassword } from '@/lib/db';
-import { requireAuth, AuthError } from '@/lib/auth';
+import { getUserById, updateUserPassword } from '@/lib/db';
+import { generateToken, resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,7 +8,7 @@ export async function POST(request: NextRequest) {
   try {
     let authUser;
     try {
-      authUser = requireAuth(request);
+      authUser = await resolveLiveUser(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
@@ -19,9 +19,9 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { userId, currentPassword, newPassword, confirmPassword } = body;
 
-    const targetUserId = userId ? parseInt(userId) : authUser.userId;
+    const targetUserId = userId ? parseInt(userId) : authUser.id;
 
-    if (authUser.role !== 'admin' && authUser.userId !== targetUserId) {
+    if (authUser.role !== 'admin' && authUser.id !== targetUserId) {
       return NextResponse.json(
         { success: false, message: 'Bạn không có quyền đổi mật khẩu của tài khoản khác' },
         { status: 403 }
@@ -75,10 +75,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       message: 'Đổi mật khẩu thành công! Vui lòng ghi nhớ mật khẩu mới.',
     });
+
+    if (authUser.id === targetUserId) {
+      const updatedUser = await getUserById(targetUserId);
+      if (updatedUser) {
+        const freshToken = generateToken(updatedUser);
+        response.cookies.set('auth_token', freshToken, {
+          path: '/',
+          maxAge: 7 * 24 * 60 * 60,
+          sameSite: 'lax',
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+        });
+      }
+    }
+
+    return response;
   } catch (error: any) {
     console.error('Change password error:', error);
     return NextResponse.json(

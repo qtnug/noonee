@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createGroupOrder } from '@/lib/db';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
@@ -16,10 +16,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const authUser = authenticateRequest(request);
-    if (!authUser) return NextResponse.json({ success: false, message: 'Vui lòng đăng nhập để tạo nhóm' }, { status: 401 });
-    let hostName = authUser?.username || '';
-    let hostUserId = authUser.userId;
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
+    }
+    let hostName = authUser.username || '';
+    let hostUserId = authUser.id;
 
     try {
       const body = await request.json();

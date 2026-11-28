@@ -19,6 +19,7 @@ export interface JwtPayload {
   username: string;
   role: UserRole;
   branchId?: number | null;
+  tokenVersion?: number;
 }
 
 export function isPortalRole(role?: string | null): boolean {
@@ -34,6 +35,7 @@ export function generateToken(user: User): string {
     username: user.username,
     role: user.role,
     branchId: user.branchId ?? null,
+    tokenVersion: user.tokenVersion ?? 1,
   };
   return jwt.sign(payload, getJwtSecret(), { expiresIn: JWT_EXPIRES_IN });
 }
@@ -100,7 +102,7 @@ export function requireAdmin(request: NextRequest): JwtPayload {
 }
 
 /**
- * Resolve live user record from DB (ensuring account is not locked/deleted and role/branchId are fresh)
+ * Resolve live user record from DB (ensuring account is not locked/deleted, tokenVersion matches, and role/branchId are fresh)
  */
 export async function resolveLiveUser(request: NextRequest): Promise<User> {
   const payload = requireAuth(request);
@@ -110,6 +112,22 @@ export async function resolveLiveUser(request: NextRequest): Promise<User> {
   }
   if (liveUser.isActive === false) {
     throw new AuthError('Tài khoản của bạn hiện đang bị tạm khóa', 403);
+  }
+  const tokenVer = payload.tokenVersion ?? 1;
+  const liveVer = liveUser.tokenVersion ?? 1;
+  if (tokenVer !== liveVer) {
+    throw new AuthError('Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại', 401);
+  }
+  return liveUser;
+}
+
+/**
+ * Resolve live Super Admin user from DB (enforces isActive and tokenVersion revocation)
+ */
+export async function resolveLiveAdmin(request: NextRequest): Promise<User> {
+  const liveUser = await resolveLiveUser(request);
+  if (liveUser.role !== 'admin') {
+    throw new AuthError('Bạn không có quyền truy cập chức năng này (yêu cầu quyền Tổng quản lý)', 403);
   }
   return liveUser;
 }

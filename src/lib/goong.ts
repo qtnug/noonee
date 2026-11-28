@@ -149,7 +149,7 @@ export async function getGoongPlaceDetail(
   const apiKey = getGoongApiKey();
   if (apiKey) {
     try {
-      const url = `https://rsapi.goong.io/Place/Detail?place_id=${placeId}&api_key=${apiKey}`;
+      const url = `https://rsapi.goong.io/Place/Detail?place_id=${encodeURIComponent(placeId)}&api_key=${apiKey}`;
       const res = await fetch(url);
       const data = await res.json();
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRandomCouponCode } from '@/lib/coupons';
 import { getCoupons, createCoupon, deleteCoupon } from '@/lib/db';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 import { Coupon } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -28,12 +28,13 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const authUser = authenticateRequest(request);
-    if (!authUser || authUser.role !== 'admin') {
-      return NextResponse.json(
-        { success: false, message: 'Chỉ Quản trị viên mới có quyền tạo mã ưu đãi' },
-        { status: 403 }
-      );
+    try {
+      await resolveLiveAdmin(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
     }
 
     const body = await request.json();
@@ -116,12 +117,13 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const authUser = authenticateRequest(request);
-    if (!authUser || authUser.role !== 'admin') {
-      return NextResponse.json(
-        { success: false, message: 'Chỉ Quản trị viên mới có quyền xóa mã ưu đãi' },
-        { status: 403 }
-      );
+    try {
+      await resolveLiveAdmin(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
     }
 
     const { searchParams } = new URL(request.url);

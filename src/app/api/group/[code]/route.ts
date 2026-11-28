@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getGroupOrderByCode } from '@/lib/db';
+import { authenticateRequest } from '@/lib/auth';
+import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,6 +10,15 @@ export async function GET(
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
+    const ip = getClientIp(request);
+    const rateCheck = checkRateLimit(`group_get:${ip}`, 60, 60000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, message: 'Thao tác quá nhanh, vui lòng thử lại sau.' },
+        { status: 429, headers: getRateLimitHeaders(rateCheck.limit, rateCheck.remaining, rateCheck.resetMs) }
+      );
+    }
+
     const { code } = await params;
     if (!code) {
       return NextResponse.json(
@@ -24,9 +35,18 @@ export async function GET(
       );
     }
 
+    const authUser = authenticateRequest(request);
+    const safeGroup = authUser
+      ? group
+      : {
+          ...group,
+          hostUserId: null,
+          members: (group.members || []).map((m) => ({ ...m, userId: null })),
+        };
+
     return NextResponse.json({
       success: true,
-      data: group,
+      data: safeGroup,
     });
   } catch (error: any) {
     console.error('Error getting group order:', error);

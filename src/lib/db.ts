@@ -143,6 +143,9 @@ async function ensureSchemaColumns(pool: any) {
       IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'isActive')
         ALTER TABLE Users ADD isActive BIT DEFAULT 1 WITH VALUES;
 
+      IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('Users') AND name = 'tokenVersion')
+        ALTER TABLE Users ADD tokenVersion INT NOT NULL DEFAULT 1 WITH VALUES;
+
       DECLARE @roleCheckConstraint NVARCHAR(200);
       SELECT TOP 1 @roleCheckConstraint = cc.name
       FROM sys.check_constraints cc
@@ -214,11 +217,17 @@ async function ensureSchemaColumns(pool: any) {
       IF NOT EXISTS (SELECT TOP 1 1 FROM RestaurantTables)
       BEGIN
         INSERT INTO RestaurantTables (branchId, tableNumber, tableName, capacity, qrToken, isActive) VALUES
-          (1, N'B01', N'Bàn 01 - Tầng 1', 4, N'nn-b1-t01', 1),
-          (1, N'B02', N'Bàn 02 - Tầng 1', 4, N'nn-b1-t02', 1),
-          (1, N'B03', N'Bàn 03 - Cửa sổ', 2, N'nn-b1-t03', 1),
-          (2, N'B01', N'Bàn 01 - Cầu Giấy', 4, N'nn-b2-t01', 1),
-          (2, N'B02', N'Bàn 02 - Cầu Giấy', 6, N'nn-b2-t02', 1);
+          (1, N'B01', N'Bàn 01 - Tầng 1', 4, LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', '')), 1),
+          (1, N'B02', N'Bàn 02 - Tầng 1', 4, LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', '')), 1),
+          (1, N'B03', N'Bàn 03 - Cửa sổ', 2, LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', '')), 1),
+          (2, N'B01', N'Bàn 01 - Cầu Giấy', 4, LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', '')), 1),
+          (2, N'B02', N'Bàn 02 - Cầu Giấy', 6, LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', '')), 1);
+      END
+      ELSE
+      BEGIN
+        UPDATE RestaurantTables
+        SET qrToken = LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', ''))
+        WHERE qrToken LIKE 'nn-b[12]-t0[1-9]';
       END
 
       IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'AdminLogs')
@@ -243,6 +252,8 @@ async function ensureSchemaColumns(pool: any) {
         ALTER TABLE Orders ADD tableId INT NULL;
       IF COL_LENGTH('Orders', 'tableName') IS NULL
         ALTER TABLE Orders ADD tableName NVARCHAR(100) NULL;
+      IF COL_LENGTH('Orders', 'freeshipCouponCode') IS NULL
+        ALTER TABLE Orders ADD freeshipCouponCode NVARCHAR(50) NULL;
 
       -- Combo giá ưu đãi category + starter discounted combos
       IF NOT EXISTS (SELECT * FROM Categories WHERE slug = 'combo-gia-uu-dai')
@@ -962,6 +973,7 @@ export async function createOrder(data: {
     shippingFee: data.shippingFee !== undefined ? data.shippingFee : 0,
     discountAmount: data.discountAmount || 0,
     couponCode: data.couponCode || null,
+    freeshipCouponCode: data.freeshipCouponCode || null,
     groupCode: data.groupCode || null,
     status: 'Pending',
     paymentMethod: data.paymentMethod || 'Sepay',
@@ -1015,6 +1027,7 @@ export async function createOrder(data: {
         req.input('shippingFee', sql.Decimal(18, 0), data.shippingFee || 0);
         req.input('discount', sql.Decimal(18, 2), data.discountAmount || 0);
         req.input('coupon', sql.NVarChar(50), data.couponCode || null);
+        req.input('freeshipCoupon', sql.NVarChar(50), data.freeshipCouponCode || null);
         req.input('groupCode', sql.NVarChar(50), data.groupCode || null);
         req.input('method', sql.NVarChar(50), data.paymentMethod || 'Sepay');
         req.input('payStatus', sql.NVarChar(50), data.paymentStatus || 'Unpaid');
@@ -1026,9 +1039,9 @@ export async function createOrder(data: {
         req.input('tableName', sql.NVarChar(100), data.tableName || null);
 
         const orderRes = await req.query(`
-          INSERT INTO Orders (orderCode, userId, customerName, customerPhone, deliveryAddress, notes, totalAmount, shippingFee, discountAmount, couponCode, groupCode, status, paymentMethod, paymentStatus, walletAmountUsed, branchId, branchName, orderType, tableId, tableName)
+          INSERT INTO Orders (orderCode, userId, customerName, customerPhone, deliveryAddress, notes, totalAmount, shippingFee, discountAmount, couponCode, freeshipCouponCode, groupCode, status, paymentMethod, paymentStatus, walletAmountUsed, branchId, branchName, orderType, tableId, tableName)
           OUTPUT INSERTED.id
-          VALUES (@code, @userId, @name, @phone, @address, @notes, @amount, @shippingFee, @discount, @coupon, @groupCode, 'Pending', @method, @payStatus, @walletAmount, @branchId, @branchName, @orderType, @tableId, @tableName)
+          VALUES (@code, @userId, @name, @phone, @address, @notes, @amount, @shippingFee, @discount, @coupon, @freeshipCoupon, @groupCode, 'Pending', @method, @payStatus, @walletAmount, @branchId, @branchName, @orderType, @tableId, @tableName)
         `);
 
         if (data.groupCode) {
@@ -1188,7 +1201,7 @@ export async function getOrders(filter?: {
           o.userId = @userId 
           OR (o.groupCode IS NOT NULL AND o.groupCode IN (
             SELECT code FROM GroupOrders 
-            WHERE membersData LIKE '%"userId":' + CAST(@userId AS NVARCHAR) + '%'
+            WHERE membersData LIKE '%"userId":' + CAST(@userId AS NVARCHAR) + '[^0-9]%'
           ))
         )`;
       }
@@ -1309,6 +1322,70 @@ export async function hasUserPaidFirstVietqr(userId: number): Promise<boolean> {
   return inMemoryOrders.some(
     (o) => o.userId === userId && o.status !== 'Cancelled' && o.paymentStatus === 'Paid' && (o.paymentMethod === 'Sepay' || o.couponCode === 'VIETQR20')
   );
+}
+
+export async function hasUserUsedCoupon(userId: number, couponCode: string): Promise<boolean> {
+  const cleanCode = (couponCode || '').trim().toUpperCase();
+  if (!userId || !cleanCode) return false;
+  try {
+    const pool = await getCloudPool();
+    if (pool) {
+      await ensureDineInAndLogSchema();
+      const req = pool.request();
+      req.input('userId', sql.Int, userId);
+      req.input('code', sql.NVarChar(50), cleanCode);
+      const res = await req.query(`
+        SELECT TOP 1 1 AS used
+        FROM Orders
+        WHERE userId = @userId
+          AND status <> 'Cancelled'
+          AND (
+            UPPER(ISNULL(couponCode, '')) = UPPER(@code)
+            OR UPPER(ISNULL(freeshipCouponCode, '')) = UPPER(@code)
+          )
+      `);
+      return Boolean(res.recordset && res.recordset.length > 0);
+    }
+  } catch (err) {
+    console.error('Error checking coupon usage for user:', err);
+  }
+  return inMemoryOrders.some(
+    (o: any) =>
+      o.userId === userId &&
+      o.status !== 'Cancelled' &&
+      (String(o.couponCode || '').toUpperCase() === cleanCode ||
+        String(o.freeshipCouponCode || '').toUpperCase() === cleanCode)
+  );
+}
+
+export async function countPendingUnpaidDineInOrdersForTable(tableId: number): Promise<number> {
+  if (!tableId) return 0;
+  try {
+    const pool = await getCloudPool();
+    if (pool) {
+      await ensureDineInAndLogSchema();
+      const req = pool.request();
+      req.input('tableId', sql.Int, tableId);
+      const res = await req.query(`
+        SELECT COUNT(*) AS cnt
+        FROM Orders
+        WHERE tableId = @tableId
+          AND ISNULL(orderType, 'online') = 'dinein'
+          AND status = 'Pending'
+          AND paymentStatus = 'Unpaid'
+      `);
+      return Number(res.recordset?.[0]?.cnt || 0);
+    }
+  } catch (err) {
+    console.error('Error counting pending dine-in orders for table:', err);
+  }
+  return inMemoryOrders.filter(
+    (o) =>
+      o.tableId === tableId &&
+      o.orderType === 'dinein' &&
+      o.status === 'Pending' &&
+      o.paymentStatus === 'Unpaid'
+  ).length;
 }
 
 export async function updateOrderStatus(
@@ -1590,15 +1667,15 @@ export async function getAdminStats(
     if (pool) {
       const res = await pool.request().query(`
         SELECT 
-          CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS totalRevenue,
+          CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS totalRevenue,
           COUNT(*) AS totalOrders,
           COUNT(CASE WHEN status = 'Pending' THEN 1 END) AS pendingOrders,
           COUNT(CASE WHEN status = 'Delivering' THEN 1 END) AS deliveringOrders,
           COUNT(CASE WHEN status = 'Completed' THEN 1 END) AS completedOrders,
           COUNT(CASE WHEN status = 'Cancelled' THEN 1 END) AS cancelledOrders,
-          CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND (branchId = 1 OR branchId IS NULL) THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS branch1Revenue,
+          CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' AND (branchId = 1 OR branchId IS NULL) THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS branch1Revenue,
           COUNT(CASE WHEN (branchId = 1 OR branchId IS NULL) THEN 1 END) AS branch1Orders,
-          CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND branchId = 2 THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS branch2Revenue,
+          CAST(ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' AND status <> 'Cancelled' AND branchId = 2 THEN totalAmount ELSE 0 END), 0) AS BIGINT) AS branch2Revenue,
           COUNT(CASE WHEN branchId = 2 THEN 1 END) AS branch2Orders
         FROM Orders
         WHERE ${dateCondition} AND ${branchCondition}
@@ -2014,6 +2091,7 @@ function normalizeUserRow(row: any): User {
     ...row,
     branchId: row.branchId !== undefined && row.branchId !== null ? Number(row.branchId) : null,
     isActive: row.isActive === undefined || row.isActive === null ? true : Boolean(row.isActive),
+    tokenVersion: row.tokenVersion !== undefined && row.tokenVersion !== null ? Number(row.tokenVersion) : 1,
     walletBalance: Number(row.walletBalance || 0),
   };
 }
@@ -2025,7 +2103,7 @@ export async function getUserByUsername(username: string): Promise<User | null> 
       const req = pool.request();
       req.input('username', sql.NVarChar(50), username);
       const res = await req.query(`
-        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
         FROM Users
         WHERE username = @username
       `);
@@ -2048,7 +2126,7 @@ export async function getUserByUsernameWithPassword(username: string): Promise<U
       const req = pool.request();
       req.input('username', sql.NVarChar(50), username);
       const res = await req.query(`
-        SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+        SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
         FROM Users
         WHERE username = @username
       `);
@@ -2093,9 +2171,9 @@ export async function createUser(data: {
       req.input('isActive', sql.Bit, isActive ? 1 : 0);
 
       const res = await req.query(`
-        INSERT INTO Users (username, password, fullName, phone, address, email, role, branchId, isActive, walletBalance)
-        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.phone, INSERTED.address, INSERTED.email, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
-        VALUES (@username, @password, @fullName, @phone, @address, @email, @role, @branchId, @isActive, 0)
+        INSERT INTO Users (username, password, fullName, phone, address, email, role, branchId, isActive, tokenVersion, walletBalance)
+        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.phone, INSERTED.address, INSERTED.email, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, ISNULL(INSERTED.tokenVersion, 1) AS tokenVersion, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
+        VALUES (@username, @password, @fullName, @phone, @address, @email, @role, @branchId, @isActive, 1, 0)
       `);
       if (res.recordset && res.recordset[0]) {
         return normalizeUserRow(res.recordset[0]);
@@ -2116,6 +2194,7 @@ export async function createUser(data: {
     role,
     branchId,
     isActive,
+    tokenVersion: 1,
     walletBalance: 0,
     createdAt: new Date().toISOString(),
   };
@@ -2140,7 +2219,7 @@ export async function getUserById(userId: number): Promise<User | null> {
       const req = pool.request();
       req.input('id', sql.Int, userId);
       const res = await req.query(`
-        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
         FROM Users
         WHERE id = @id
       `);
@@ -2163,7 +2242,7 @@ export async function getUserByIdWithPassword(userId: number): Promise<User | nu
       const req = pool.request();
       req.input('id', sql.Int, userId);
       const res = await req.query(`
-        SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+        SELECT id, username, password, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
         FROM Users
         WHERE id = @id
       `);
@@ -2195,8 +2274,8 @@ export async function getUserSpendingStats(userId: number): Promise<{
       const res = await req.query(`
         SELECT 
           COUNT(*) AS orderCount,
-          ISNULL(SUM(CASE WHEN paymentStatus = 'Paid' OR status = 'Completed' THEN totalAmount ELSE 0 END), 0) AS totalSpent,
-          COUNT(CASE WHEN paymentStatus = 'Paid' OR status = 'Completed' THEN 1 END) AS completedCount
+          ISNULL(SUM(CASE WHEN status <> 'Cancelled' AND (paymentStatus = 'Paid' OR status = 'Completed') THEN totalAmount ELSE 0 END), 0) AS totalSpent,
+          COUNT(CASE WHEN status <> 'Cancelled' AND (paymentStatus = 'Paid' OR status = 'Completed') THEN 1 END) AS completedCount
         FROM Orders
         WHERE userId = @userId
       `);
@@ -2214,7 +2293,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
   if (directOrderCount === 0 && directTotalSpent === 0) {
     const userOrders = inMemoryOrders.filter((o) => o.userId === userId);
     const completed = userOrders.filter(
-      (o) => o.paymentStatus === 'Paid' || o.status === 'Completed'
+      (o) => o.status !== 'Cancelled' && (o.paymentStatus === 'Paid' || o.status === 'Completed')
     );
     directTotalSpent = completed.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
     directOrderCount = userOrders.length;
@@ -2252,7 +2331,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
         FROM GroupOrders 
         WHERE status = 'completed' 
           AND (hostUserId IS NULL OR hostUserId != @userId)
-          AND membersData LIKE '%"userId":' + CAST(@userId AS NVARCHAR) + '%'
+          AND membersData LIKE '%"userId":' + CAST(@userId AS NVARCHAR) + '[^0-9]%'
       `);
       if (gRes.recordset && gRes.recordset.length > 0) {
         groupOrderCount = 0;
@@ -2306,7 +2385,7 @@ export async function updateUserPassword(
       req.input('userId', sql.Int, userId);
       const hashedNewPass = await bcrypt.hash(newPass, 12);
       req.input('password', sql.NVarChar(255), hashedNewPass);
-      await req.query(`UPDATE Users SET password = @password WHERE id = @userId`);
+      await req.query(`UPDATE Users SET password = @password, tokenVersion = ISNULL(tokenVersion, 1) + 1 WHERE id = @userId`);
     }
   } catch (err: any) {
     console.error('Error updating password in cloud:', err);
@@ -2316,9 +2395,27 @@ export async function updateUserPassword(
   const inMem = inMemoryUsers.find((u) => u.id === userId);
   if (inMem) {
     (inMem as any).password = await bcrypt.hash(newPass, 12);
+    (inMem as any).tokenVersion = ((inMem as any).tokenVersion ?? 1) + 1;
   }
 
   return { success: true, message: 'Đổi mật khẩu thành công!' };
+}
+
+export async function incrementUserTokenVersion(userId: number): Promise<void> {
+  try {
+    const pool = await getCloudPool();
+    if (pool) {
+      const req = pool.request();
+      req.input('userId', sql.Int, userId);
+      await req.query(`UPDATE Users SET tokenVersion = ISNULL(tokenVersion, 1) + 1 WHERE id = @userId`);
+    }
+  } catch (err) {
+    console.error('Error incrementing user tokenVersion:', err);
+  }
+  const inMem = inMemoryUsers.find((u) => u.id === userId);
+  if (inMem) {
+    (inMem as any).tokenVersion = ((inMem as any).tokenVersion ?? 1) + 1;
+  }
 }
 
 export async function updateUserProfile(
@@ -2338,7 +2435,7 @@ export async function updateUserProfile(
         SET fullName = COALESCE(NULLIF(@fullName, ''), fullName),
             phone = COALESCE(NULLIF(@phone, ''), phone),
             address = COALESCE(NULLIF(@address, ''), address)
-        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.email, INSERTED.phone, INSERTED.address, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
+        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.email, INSERTED.phone, INSERTED.address, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, ISNULL(INSERTED.tokenVersion, 1) AS tokenVersion, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
         WHERE id = @userId
       `);
       if (res.recordset && res.recordset[0]) {
@@ -2364,7 +2461,7 @@ export async function getInternalUsers(): Promise<User[]> {
     const pool = await getCloudPool();
     if (pool) {
       const res = await pool.request().query(`
-        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
+        SELECT id, username, fullName, email, phone, address, role, branchId, ISNULL(isActive, 1) AS isActive, ISNULL(tokenVersion, 1) AS tokenVersion, CAST(ISNULL(walletBalance, 0) AS BIGINT) AS walletBalance, createdAt
         FROM Users
         WHERE role IN ('admin', 'manager', 'staff')
         ORDER BY
@@ -2440,6 +2537,10 @@ export async function updateInternalUser(
         setClauses.push('password = @password');
       }
 
+      if ((data.password && data.password.trim().length > 0) || data.isActive === false || data.role !== undefined) {
+        setClauses.push('tokenVersion = ISNULL(tokenVersion, 1) + 1');
+      }
+
       if (setClauses.length === 0) {
         return await getUserById(userId);
       }
@@ -2447,7 +2548,7 @@ export async function updateInternalUser(
       const res = await req.query(`
         UPDATE Users
         SET ${setClauses.join(', ')}
-        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.email, INSERTED.phone, INSERTED.address, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
+        OUTPUT INSERTED.id, INSERTED.username, INSERTED.fullName, INSERTED.email, INSERTED.phone, INSERTED.address, INSERTED.role, INSERTED.branchId, ISNULL(INSERTED.isActive, 1) AS isActive, ISNULL(INSERTED.tokenVersion, 1) AS tokenVersion, CAST(ISNULL(INSERTED.walletBalance, 0) AS BIGINT) AS walletBalance, INSERTED.createdAt
         WHERE id = @userId
       `);
       if (res.recordset && res.recordset[0]) {
@@ -2469,6 +2570,9 @@ export async function updateInternalUser(
     if (data.isActive !== undefined) inMem.isActive = data.isActive;
     if (data.password && data.password.trim()) {
       (inMem as any).password = await bcrypt.hash(data.password.trim(), 12);
+    }
+    if ((data.password && data.password.trim()) || data.isActive === false || data.role !== undefined) {
+      (inMem as any).tokenVersion = ((inMem as any).tokenVersion ?? 1) + 1;
     }
     const { password, ...safeU } = inMem as any;
     return normalizeUserRow(safeU);
@@ -3605,9 +3709,9 @@ import crypto from 'crypto';
 
 let dineInSchemaEnsured = false;
 const inMemoryTables: RestaurantTable[] = [
-  { id: 1, branchId: 1, tableNumber: 'B01', tableName: 'Bàn 01 - Tầng 1', capacity: 4, qrToken: 'nn-b1-t01', isActive: true },
-  { id: 2, branchId: 1, tableNumber: 'B02', tableName: 'Bàn 02 - Tầng 1', capacity: 4, qrToken: 'nn-b1-t02', isActive: true },
-  { id: 3, branchId: 2, tableNumber: 'B01', tableName: 'Bàn 01 - Cầu Giấy', capacity: 4, qrToken: 'nn-b2-t01', isActive: true },
+  { id: 1, branchId: 1, tableNumber: 'B01', tableName: 'Bàn 01 - Tầng 1', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
+  { id: 2, branchId: 1, tableNumber: 'B02', tableName: 'Bàn 02 - Tầng 1', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
+  { id: 3, branchId: 2, tableNumber: 'B01', tableName: 'Bàn 01 - Cầu Giấy', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
 ];
 const inMemoryAdminLogs: AdminLog[] = [];
 
@@ -3628,6 +3732,9 @@ export async function ensureDineInAndLogSchema(): Promise<void> {
         isActive BIT NOT NULL DEFAULT 1,
         createdAt DATETIME NOT NULL DEFAULT GETDATE()
       );
+      UPDATE RestaurantTables
+      SET qrToken = LOWER(REPLACE(CAST(NEWID() AS NVARCHAR(36)), '-', ''))
+      WHERE qrToken LIKE 'nn-b[12]-t0[1-9]';
       IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='AdminLogs' AND xtype='U')
       CREATE TABLE AdminLogs (
         id INT IDENTITY(1,1) PRIMARY KEY,
@@ -3647,6 +3754,8 @@ export async function ensureDineInAndLogSchema(): Promise<void> {
         ALTER TABLE Orders ADD tableId INT NULL;
       IF COL_LENGTH('Orders', 'tableName') IS NULL
         ALTER TABLE Orders ADD tableName NVARCHAR(100) NULL;
+      IF COL_LENGTH('Orders', 'freeshipCouponCode') IS NULL
+        ALTER TABLE Orders ADD freeshipCouponCode NVARCHAR(50) NULL;
     `);
     dineInSchemaEnsured = true;
   } catch (err) {
@@ -3759,7 +3868,7 @@ export async function createTable(data: { branchId: number; tableNumber: string;
   if (existing.some((t) => t.tableNumber.toUpperCase() === cleanNum)) {
     throw new Error(`Mã bàn "${cleanNum}" đã tồn tại ở cơ sở này`);
   }
-  const qrToken = `nn-b${data.branchId}-${crypto.randomBytes(4).toString('hex')}`;
+  const qrToken = `nn-b${data.branchId}-${crypto.randomBytes(16).toString('hex')}`;
   try {
     await ensureDineInAndLogSchema();
     const pool = await getCloudPool();
@@ -3809,7 +3918,7 @@ export async function updateTable(
       throw new Error(`Mã bàn "${cleanNum}" đã tồn tại ở cơ sở này`);
     }
   }
-  const newToken = data.regenerateQr ? `nn-b${targetBranch}-${crypto.randomBytes(4).toString('hex')}` : undefined;
+  const newToken = data.regenerateQr ? `nn-b${targetBranch}-${crypto.randomBytes(16).toString('hex')}` : undefined;
   try {
     await ensureDineInAndLogSchema();
     const pool = await getCloudPool();

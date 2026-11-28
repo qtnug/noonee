@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { lockGroupOrder, unlockGroupOrder } from '@/lib/db';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,17 +17,24 @@ export async function POST(
       );
     }
 
-    const authUser = authenticateRequest(request);
-    if (!authUser) return NextResponse.json({ success: false, message: 'Vui lòng đăng nhập' }, { status: 401 });
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
+    }
     const { getGroupOrderByCode } = await import('@/lib/db');
     const group = await getGroupOrderByCode(code);
-    if (!group || group.hostUserId !== authUser.userId) return NextResponse.json({ success: false, message: 'Chỉ trưởng nhóm có quyền này' }, { status: 403 });
+    if (!group || group.hostUserId !== authUser.id) return NextResponse.json({ success: false, message: 'Chỉ trưởng nhóm có quyền này' }, { status: 403 });
     const body = await request.json();
     const action = body.action || 'lock';
-    const requesterMemberId = group.members.find(m => m.userId === authUser.userId && m.isHost)?.id;
+    const requesterMemberId = group.members.find(m => m.userId === authUser.id && m.isHost)?.id;
 
     if (action === 'unlock') {
-      const res = await unlockGroupOrder(code, requesterMemberId, authUser?.userId);
+      const res = await unlockGroupOrder(code, requesterMemberId, authUser.id);
       if (!res.success) {
         return NextResponse.json(
           { success: false, message: res.message },
@@ -41,7 +48,7 @@ export async function POST(
       });
     }
 
-    const res = await lockGroupOrder(code, requesterMemberId, authUser?.userId);
+    const res = await lockGroupOrder(code, requesterMemberId, authUser.id);
     if (!res.success) {
       return NextResponse.json(
         { success: false, message: res.message },

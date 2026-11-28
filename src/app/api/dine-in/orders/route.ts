@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createOrder, getOrderByCode, getProducts, getTableByParams, logAdminAction } from '@/lib/db';
+import {
+  countPendingUnpaidDineInOrdersForTable,
+  createOrder,
+  getOrderByCode,
+  getProducts,
+  getTableByParams,
+  logAdminAction,
+} from '@/lib/db';
 import { generateOrderCode } from '@/lib/utils';
-import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 import { resolveLiveUser, isPortalRole } from '@/lib/auth';
 import { sanitizeText } from '@/lib/security';
 import { computeDineInLinePrice } from '@/lib/orderRules';
@@ -9,6 +16,14 @@ import { computeDineInLinePrice } from '@/lib/orderRules';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  const ip = getClientIp(request);
+  const rateCheck = checkRateLimit(`dinein_get:${ip}`, 40, 60000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      { success: false, message: 'Thao tác quá nhanh, vui lòng thử lại sau.' },
+      { status: 429, headers: getRateLimitHeaders(rateCheck.limit, rateCheck.remaining, rateCheck.resetMs) }
+    );
+  }
   const { searchParams } = new URL(request.url);
   const code = (searchParams.get('code') || '').trim();
   if (!code) {
@@ -38,9 +53,12 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request);
-    const rateCheck = checkRateLimit(`dinein:${ip}`, 20, 60000);
+    const rateCheck = checkRateLimit(`dinein:${ip}`, 10, 60000);
     if (!rateCheck.allowed) {
-      return NextResponse.json({ success: false, message: 'Thao tác quá nhanh, vui lòng thử lại sau.' }, { status: 429 });
+      return NextResponse.json(
+        { success: false, message: 'Thao tác quá nhanh, vui lòng thử lại sau.' },
+        { status: 429, headers: getRateLimitHeaders(rateCheck.limit, rateCheck.remaining, rateCheck.resetMs) }
+      );
     }
 
     let liveUser = null;
@@ -102,6 +120,18 @@ export async function POST(request: NextRequest) {
     }
 
     const method: 'COD' | 'Sepay' = paymentMethod === 'Sepay' ? 'Sepay' : 'COD';
+    if (method === 'COD' && !(liveUser && isPortalRole(liveUser.role))) {
+      const pendingCount = await countPendingUnpaidDineInOrdersForTable(table.id);
+      if (pendingCount >= 3) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: 'Bàn hiện có nhiều đơn COD đang chờ bếp xác nhận. Vui lòng đợi nhân viên phục vụ hoặc thanh toán bằng VietQR.',
+          },
+          { status: 429 }
+        );
+      }
+    }
     const orderCode = generateOrderCode();
     const cleanGuestName = sanitizeText(String(customerName || ''), 80) || `Khách · ${table.tableName}`;
 

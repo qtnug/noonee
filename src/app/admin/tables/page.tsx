@@ -198,12 +198,21 @@ export default function AdminTablesPage() {
   const handlePrintQr = (t: RestaurantTable) => {
     const qrSrc = qrMap[t.id];
     if (!qrSrc) return;
-    const branchLabel = t.branchId === 2 ? 'Cơ sở 2 · 269 Cầu Giấy' : 'Cơ sở 1 · 120 Yên Lãng';
+    const escapeHtml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const branchLabel = escapeHtml(t.branchId === 2 ? 'Cơ sở 2 · 269 Cầu Giấy' : 'Cơ sở 1 · 120 Yên Lãng');
+    const safeNum = escapeHtml(t.tableNumber);
+    const safeName = escapeHtml(t.tableName);
     const w = window.open('', '_blank', 'width=420,height=560');
     if (!w) return;
     w.document.write(`
       <!doctype html>
-      <html lang="vi"><head><meta charset="utf-8"><title>QR ${t.tableNumber}</title>
+      <html lang="vi"><head><meta charset="utf-8"><title>QR ${safeNum}</title>
       <style>
         body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; text-align: center; color: #181d26; }
         .card { border: 2px solid #181d26; border-radius: 16px; padding: 24px 20px; max-width: 320px; margin: 0 auto; }
@@ -216,7 +225,7 @@ export default function AdminTablesPage() {
       <div class="card">
         <div class="brand">NOONEE FOOD</div>
         <div class="branch">${branchLabel}</div>
-        <div class="table">${t.tableNumber} · ${t.tableName}</div>
+        <div class="table">${safeNum} · ${safeName}</div>
         <img src="${qrSrc}" alt="QR" />
         <div class="hint">Quét mã QR bằng Camera hoặc Zalo<br/>để xem thực đơn &amp; gọi món tại bàn</div>
       </div>

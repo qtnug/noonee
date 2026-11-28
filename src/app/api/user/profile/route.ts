@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserById, getUserSpendingStats, updateUserProfile } from '@/lib/db';
 import { getMembershipTier } from '@/lib/membership';
-import { requireAuth, AuthError } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,10 +9,14 @@ export async function GET(request: NextRequest) {
   try {
     let authUser;
     try {
-      authUser = requireAuth(request);
+      authUser = await resolveLiveUser(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
-        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+        const errRes = NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+        if (authErr.status === 401 || authErr.status === 403) {
+          errRes.cookies.delete('auth_token');
+        }
+        return errRes;
       }
       throw authErr;
     }
@@ -21,10 +25,10 @@ export async function GET(request: NextRequest) {
     const userIdParam = searchParams.get('userId');
 
     // Default to the authenticated user's own id if not specified
-    const targetUserId = userIdParam ? parseInt(userIdParam) : authUser.userId;
+    const targetUserId = userIdParam ? parseInt(userIdParam) : authUser.id;
 
     // Check ownership: customer can only view their own profile
-    if (authUser.role !== 'admin' && authUser.userId !== targetUserId) {
+    if (authUser.role !== 'admin' && authUser.id !== targetUserId) {
       return NextResponse.json(
         { success: false, message: 'Bạn không có quyền truy cập thông tin tài khoản này' },
         { status: 403 }
@@ -43,7 +47,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    if (user.isActive === false && authUser.userId === targetUserId) {
+    if (user.isActive === false && authUser.id === targetUserId) {
       const lockedRes = NextResponse.json(
         { success: false, message: 'Tài khoản của bạn đã bị tạm khóa' },
         { status: 403 }
@@ -76,10 +80,14 @@ export async function PATCH(request: NextRequest) {
   try {
     let authUser;
     try {
-      authUser = requireAuth(request);
+      authUser = await resolveLiveUser(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
-        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+        const errRes = NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+        if (authErr.status === 401 || authErr.status === 403) {
+          errRes.cookies.delete('auth_token');
+        }
+        return errRes;
       }
       throw authErr;
     }
@@ -87,10 +95,10 @@ export async function PATCH(request: NextRequest) {
     const body = await request.json();
     const { userId, fullName, phone, address } = body;
 
-    const targetUserId = userId ? parseInt(userId) : authUser.userId;
+    const targetUserId = userId ? parseInt(userId) : authUser.id;
 
     // Check ownership: customer can only update their own profile
-    if (authUser.role !== 'admin' && authUser.userId !== targetUserId) {
+    if (authUser.role !== 'admin' && authUser.id !== targetUserId) {
       return NextResponse.json(
         { success: false, message: 'Bạn không có quyền chỉnh sửa tài khoản này' },
         { status: 403 }

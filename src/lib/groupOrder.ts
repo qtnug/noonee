@@ -1,4 +1,4 @@
-import { GroupOrder } from '@/types';
+import type { GroupOrder } from '@/types';
 
 export const MIN_GROUP_MEMBERS = 2;
 export const MAX_GROUP_MEMBERS = 10;
@@ -64,12 +64,20 @@ export function calculateGroupDiscount(memberCount: number): {
 }
 
 /**
- * Generate a friendly unique group code, e.g. NN-8392 or GRP-4821
+ * Generate a friendly non-guessable group code, e.g. NN-A83K9P2M
  */
 export function generateGroupCode(): string {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   let code = 'NN-';
-  for (let i = 0; i < 4; i++) {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < 8; i++) {
+      code += chars.charAt(bytes[i] % chars.length);
+    }
+    return code;
+  }
+  for (let i = 0; i < 8; i++) {
     code += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return code;

@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTableByParams } from '@/lib/db';
+import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rateCheck = checkRateLimit(`table_pub:${ip}`, 30, 60000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, message: 'Thao tác quá nhanh, vui lòng thử lại sau.' },
+        { status: 429, headers: getRateLimitHeaders(rateCheck.limit, rateCheck.remaining, rateCheck.resetMs) }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const branchId = parseInt(searchParams.get('branch') || '1', 10) === 2 ? 2 : 1;
     const tableNumber = (searchParams.get('table') || '').trim();

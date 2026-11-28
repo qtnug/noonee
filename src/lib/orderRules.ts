@@ -43,22 +43,37 @@ export function matchActiveTableByQr<
 export function computeDineInLinePrice(
   product: { price: number; toppings?: { id: string | number; name: string; price: number }[] },
   requestedToppings?: any[] | null
-): { unitPrice: number; toppingNames: string[] } {
+): {
+  unitPrice: number;
+  toppingNames: string[];
+  matchedToppings: { id: string | number; name: string; price: number }[];
+} {
   let extra = 0;
   const toppingNames: string[] = [];
+  const matchedToppings: { id: string | number; name: string; price: number }[] = [];
   if (Array.isArray(requestedToppings) && Array.isArray(product.toppings) && product.toppings.length > 0) {
-    const allowed = new Map(product.toppings.map((t) => [String(t.id), t]));
+    const allowedById = new Map(product.toppings.map((t) => [String(t.id), t]));
+    const allowedByName = new Map(product.toppings.map((t) => [t.name.trim().toLowerCase(), t]));
     const seen = new Set<string>();
     for (const req of requestedToppings) {
-      const idKey = String(req?.id ?? req);
-      if (seen.has(idKey)) continue;
-      const found = allowed.get(idKey);
+      let found = req?.id !== undefined && req?.id !== null
+        ? allowedById.get(String(req.id))
+        : typeof req === 'string' || typeof req === 'number'
+        ? allowedById.get(String(req))
+        : undefined;
+      if (!found && req?.name) {
+        found = allowedByName.get(String(req.name).trim().toLowerCase());
+      }
       if (found) {
-        seen.add(idKey);
-        extra += Math.max(0, Number(found.price) || 0);
+        const key = String(found.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const topPrice = Math.max(0, Number(found.price) || 0);
+        extra += topPrice;
         toppingNames.push(found.name);
+        matchedToppings.push({ id: found.id, name: found.name, price: topPrice });
       }
     }
   }
-  return { unitPrice: Math.max(0, Number(product.price) || 0) + extra, toppingNames };
+  return { unitPrice: Math.max(0, Number(product.price) || 0) + extra, toppingNames, matchedToppings };
 }

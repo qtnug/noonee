@@ -183,3 +183,5 @@ export function sanitizeText(val: any, maxLength: number = 2000): string {
 
   return str.trim();
 }
+
+export { hasValidImageMagicBytes } from './imageValidation';

@@ -1,6 +1,17 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { authenticateRequest } from '@/lib/auth';
+import { incrementUserTokenVersion } from '@/lib/db';
 
-export async function POST() {
+export async function POST(request: NextRequest) {
+  const authUser = authenticateRequest(request);
+  if (authUser?.userId) {
+    try {
+      await incrementUserTokenVersion(authUser.userId);
+    } catch {
+      // ignore DB errors on logout
+    }
+  }
+
   const response = NextResponse.json({ success: true });
   response.cookies.set('auth_token', '', {
     path: '/',

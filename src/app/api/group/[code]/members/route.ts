@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { removeGroupMember } from '@/lib/db';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,11 +19,18 @@ export async function POST(
 
     const body = await request.json();
     const { memberIdToRemove, requesterMemberId } = body;
-    const authUser = authenticateRequest(request);
-    if (!authUser) return NextResponse.json({ success: false, message: 'Vui lòng đăng nhập' }, { status: 401 });
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
+    }
     const { getGroupOrderByCode } = await import('@/lib/db');
     const group = await getGroupOrderByCode(code);
-    const requester = group?.members.find(m => m.userId === authUser.userId);
+    const requester = group?.members.find(m => m.userId === authUser.id);
     if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) return NextResponse.json({ success: false, message: 'Không có quyền xóa thành viên' }, { status: 403 });
 
     if (!memberIdToRemove) {

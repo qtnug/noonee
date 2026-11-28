@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { joinGroupOrder } from '@/lib/db';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
@@ -27,18 +27,20 @@ export async function POST(
       );
     }
 
-    const authUser = authenticateRequest(request);
-    if (!authUser) {
-      return NextResponse.json(
-        { success: false, message: 'Vui lòng đăng nhập tài khoản NooNee để tham gia nhóm đặt món.' },
-        { status: 401 }
-      );
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
     }
 
     const body = await request.json();
     const name = (body.name || authUser.username || '').trim();
     const memberId = body.memberId || undefined;
-    const userId = authUser.userId;
+    const userId = authUser.id;
 
     if (!name) {
       return NextResponse.json(

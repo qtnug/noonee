@@ -37,7 +37,15 @@ export function generateSlug(name: string): string {
 }
 
 export function generateOrderCode(): string {
-  const random8Digits = Math.floor(10000000 + Math.random() * 90000000).toString();
+  let rand = 0;
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(arr);
+    rand = arr[0];
+  } else {
+    rand = Math.floor(Math.random() * 90000000);
+  }
+  const random8Digits = (10000000 + (rand % 90000000)).toString();
   return `NOONEE${random8Digits}`;
 }
 

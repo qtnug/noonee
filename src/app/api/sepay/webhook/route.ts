@@ -1,9 +1,26 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { parseOrderCodeFromMemo } from '@/lib/sepay';
 import { updateOrderStatus, getOrderByCode } from '@/lib/db';
+import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
+
+function safeTokenEquals(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rateCheck = checkRateLimit(`sepay_wh:${ip}`, 30, 60000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, message: 'Quá nhiều yêu cầu webhook' },
+        { status: 429, headers: getRateLimitHeaders(rateCheck.limit, rateCheck.remaining, rateCheck.resetMs) }
+      );
+    }
+
     // 1. Strict verification of SePay API Key / Token (C9)
     const expectedToken = process.env.SEPAY_API_TOKEN;
     if (!expectedToken || expectedToken === 'demo_sepay_token' || expectedToken.trim() === '') {
@@ -18,7 +35,7 @@ export async function POST(request: NextRequest) {
     // Sepay sends authorization as "Apikey <TOKEN>" or raw token
     const tokenFromHeader = authHeader.startsWith('Apikey ') ? authHeader.slice(7).trim() : authHeader;
 
-    if (tokenFromHeader !== expectedToken.trim()) {
+    if (!tokenFromHeader || !safeTokenEquals(tokenFromHeader, expectedToken.trim())) {
       console.warn('[Sepay Webhook] Unauthorized: Token mismatch');
       return NextResponse.json(
         { success: false, message: 'Sai mã xác thực SePay API Key (Unauthorized)' },
@@ -29,6 +46,13 @@ export async function POST(request: NextRequest) {
     const payload = await request.json();
     if (payload.transferType && String(payload.transferType).toLowerCase() !== 'in') {
       return NextResponse.json({ success: false, message: 'Giao dịch không phải tiền vào' }, { status: 400 });
+    }
+    const configuredAcc = (process.env.SEPAY_BANK_ACCOUNT || '').replace(/[^a-zA-Z0-9]/g, '');
+    if (configuredAcc && payload.accountNumber) {
+      const incomingAcc = String(payload.accountNumber).replace(/[^a-zA-Z0-9]/g, '');
+      if (incomingAcc && incomingAcc !== configuredAcc) {
+        return NextResponse.json({ success: false, message: 'Số tài khoản thụ hưởng không khớp cấu hình' }, { status: 400 });
+      }
     }
     console.log('[Sepay Webhook Received]:', {
       id: payload.id,

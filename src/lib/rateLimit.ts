@@ -49,7 +49,11 @@ export function blacklistIp(
   durationMs: number = 24 * 60 * 60 * 1000
 ): void {
   const cleanIp = ip.trim();
-  if (!cleanIp || cleanIp === '127.0.0.1' || cleanIp === 'localhost' || cleanIp === '::1') {
+  if (
+    !cleanIp ||
+    (process.env.NODE_ENV !== 'production' &&
+      (cleanIp === '127.0.0.1' || cleanIp === 'localhost' || cleanIp === '::1'))
+  ) {
     return; // Do not ban loopback in dev
   }
 
@@ -165,27 +169,37 @@ export function getRateLimitHeaders(limit: number, remaining: number, resetMs: n
 }
 
 /**
- * Extract client IP accurately from Request or NextRequest headers
+ * Extract client IP accurately from Request or NextRequest headers.
+ * Prevents spoofing of cf-connecting-ip when not explicitly behind Cloudflare.
  */
 export function getClientIp(req: Request): string {
-  const cfConnectingIp = req.headers.get('cf-connecting-ip');
-  if (cfConnectingIp) {
-    return cfConnectingIp.trim();
+  const normalize = (val: string) => val.trim().slice(0, 64);
+
+  if (process.env.TRUST_CLOUDFLARE_PROXY === 'true') {
+    const cfConnectingIp = req.headers.get('cf-connecting-ip');
+    if (cfConnectingIp) {
+      return normalize(cfConnectingIp);
+    }
+  }
+
+  const vercelForwarded = req.headers.get('x-vercel-forwarded-for');
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(',')[0];
+    if (first && first.trim()) return normalize(first);
+  }
+
+  const realIp = req.headers.get('x-real-ip');
+  if (realIp && realIp.trim()) {
+    return normalize(realIp);
   }
 
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
-    return forwarded.split(',')[0].trim();
-  }
-
-  const realIp = req.headers.get('x-real-ip');
-  if (realIp) {
-    return realIp.trim();
-  }
-
-  const trueClientIp = req.headers.get('true-client-ip');
-  if (trueClientIp) {
-    return trueClientIp.trim();
+    const parts = forwarded.split(',').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) {
+      const chosen = process.env.NODE_ENV === 'production' ? parts[parts.length - 1] : parts[0];
+      return normalize(chosen);
+    }
   }
 
   return '127.0.0.1';

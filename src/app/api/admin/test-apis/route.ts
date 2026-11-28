@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCategories } from '@/lib/db';
 import { getGoongApiKey } from '@/lib/goong';
-import { requireAdmin, AuthError } from '@/lib/auth';
+import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 export const preferredRegion = 'iad1';
@@ -228,7 +228,7 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
 
 export async function GET(request: NextRequest) {
   try {
-    requireAdmin(request);
+    await resolveLiveAdmin(request);
   } catch (authErr) {
     if (authErr instanceof AuthError) {
       return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });

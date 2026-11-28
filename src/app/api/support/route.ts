@@ -1,21 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupportMessages, createSupportMessage, getOrderByCode } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const authUser = authenticateRequest(request);
-    if (!authUser) return NextResponse.json({ success: false, message: 'Vui lòng đăng nhập' }, { status: 401 });
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
+    }
     const { searchParams } = new URL(request.url);
     const orderCode = searchParams.get('orderCode') || undefined;
     const userIdParam = searchParams.get('userId');
-    const userId = authUser.role === 'admin' ? (userIdParam ? parseInt(userIdParam) : undefined) : authUser.userId;
+    const userId = authUser.role === 'admin' ? (userIdParam ? parseInt(userIdParam) : undefined) : authUser.id;
     if (authUser.role !== 'admin' && orderCode) {
       const order = await getOrderByCode(orderCode);
-      if (!order || order.userId !== authUser.userId) return NextResponse.json({ success: false, message: 'Không có quyền xem hội thoại này' }, { status: 403 });
+      if (!order || order.userId !== authUser.id) return NextResponse.json({ success: false, message: 'Không có quyền xem hội thoại này' }, { status: 403 });
     }
 
     const messages = await getSupportMessages({ orderCode, userId });
@@ -49,10 +56,17 @@ export async function POST(request: NextRequest) {
 
     // Prevent role spoofing (H12)
     // Only verified admin users can post with senderRole === 'admin'
-    const authUser = authenticateRequest(request);
-    if (!authUser) return NextResponse.json({ success: false, message: 'Vui lòng đăng nhập' }, { status: 401 });
+    let authUser;
+    try {
+      authUser = await resolveLiveUser(request);
+    } catch (authErr) {
+      if (authErr instanceof AuthError) {
+        return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
+      }
+      throw authErr;
+    }
     let resolvedRole: 'admin' | 'customer' = 'customer';
-    if (senderRole === 'admin' && authUser && authUser.role === 'admin') {
+    if (senderRole === 'admin' && authUser.role === 'admin') {
       resolvedRole = 'admin';
     }
 
@@ -66,14 +80,14 @@ export async function POST(request: NextRequest) {
     }
     if (resolvedRole === 'customer') {
       const order = await getOrderByCode(cleanOrderCode);
-      if (!order || order.userId !== authUser.userId) return NextResponse.json({ success: false, message: 'Không có quyền gửi tin nhắn cho đơn này' }, { status: 403 });
+      if (!order || order.userId !== authUser.id) return NextResponse.json({ success: false, message: 'Không có quyền gửi tin nhắn cho đơn này' }, { status: 403 });
     }
 
-    let resolvedUserId = authUser.userId;
+    let resolvedUserId = authUser.id;
     if (resolvedRole === 'admin' && cleanOrderCode) {
       const order = await getOrderByCode(cleanOrderCode);
       if (!order) return NextResponse.json({ success: false, message: 'Không tìm thấy đơn hàng' }, { status: 404 });
-      resolvedUserId = order.userId || authUser.userId;
+      resolvedUserId = order.userId || authUser.id;
     }
 
     const newMsg = await createSupportMessage({

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { exportSheetsToXlsx, parseSpreadsheetFile } from '@/lib/excelClient';
 import {
   CiCirclePlus as Plus,
   CiEdit as Edit2,
@@ -242,7 +242,7 @@ export default function AdminProductsPage() {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     try {
       const dataToExport = filtered.map((p) => {
         const cat = categories.find((c) => c.id === p.categoryId);
@@ -260,30 +260,24 @@ export default function AdminProductsPage() {
         };
       });
 
-      const ws = XLSX.utils.json_to_sheet(dataToExport);
-      ws['!cols'] = [
-        { wch: 10 },
-        { wch: 30 },
-        { wch: 20 },
-        { wch: 15 },
-        { wch: 15 },
-        { wch: 12 },
-        { wch: 12 },
-        { wch: 10 },
-        { wch: 40 },
-        { wch: 40 },
-      ];
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Thực đơn NooNee');
       const dateStr = new Date().toISOString().slice(0, 10);
-      XLSX.writeFile(wb, `NooNee_ThucDon_${dateStr}.xlsx`);
+      await exportSheetsToXlsx(
+        [
+          {
+            name: 'Thực đơn NooNee',
+            rows: dataToExport,
+            columnWidths: [10, 30, 20, 15, 15, 12, 12, 10, 40, 40],
+          },
+        ],
+        `NooNee_ThucDon_${dateStr}.xlsx`
+      );
     } catch (err) {
       console.error('Export error:', err);
       alert('Không thể xuất file Excel. Vui lòng thử lại!');
     }
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
     const templateData = [
       {
         'Tên món ăn': 'Cơm tấm sườn bì chả đặc biệt',
@@ -317,52 +311,40 @@ export default function AdminProductsPage() {
       },
     ];
 
-    const ws = XLSX.utils.json_to_sheet(templateData);
-    ws['!cols'] = [
-      { wch: 30 },
-      { wch: 18 },
-      { wch: 15 },
-      { wch: 18 },
-      { wch: 12 },
-      { wch: 12 },
-      { wch: 40 },
-      { wch: 40 },
-    ];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Mau_Nhap_Mon');
-    XLSX.writeFile(wb, 'Mau_Nhap_Mon_NooNee.xlsx');
+    await exportSheetsToXlsx(
+      [
+        {
+          name: 'Mau_Nhap_Mon',
+          rows: templateData,
+          columnWidths: [30, 18, 15, 18, 12, 12, 40, 40],
+        },
+      ],
+      'Mau_Nhap_Mon_NooNee.xlsx'
+    );
   };
 
-  const handleFileImportChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setImportFileName(file.name);
     setImportStatusMessage(null);
 
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsname = wb.SheetNames[0];
-        const ws = wb.Sheets[wsname];
-        const rawJson: any[] = XLSX.utils.sheet_to_json(ws);
-
-        if (!rawJson || rawJson.length === 0) {
-          setImportStatusMessage({ type: 'error', text: 'File Excel không có dữ liệu dòng nào.' });
-          setParsedImportData([]);
-          return;
-        }
-
-        setParsedImportData(rawJson);
-      } catch (err: any) {
-        setImportStatusMessage({ type: 'error', text: 'Không thể đọc file: ' + err.message });
+    try {
+      const rawJson = await parseSpreadsheetFile(file);
+      if (!rawJson || rawJson.length === 0) {
+        setImportStatusMessage({ type: 'error', text: 'File Excel không có dữ liệu dòng nào.' });
         setParsedImportData([]);
+        return;
       }
-    };
-    reader.readAsBinaryString(file);
-    e.target.value = '';
+
+      setParsedImportData(rawJson);
+    } catch (err: any) {
+      setImportStatusMessage({ type: 'error', text: 'Không thể đọc file: ' + (err?.message || 'Định dạng không hợp lệ') });
+      setParsedImportData([]);
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleConfirmImport = async () => {
@@ -1079,7 +1061,7 @@ export default function AdminProductsPage() {
             <div className="border-2 border-dashed border-gray-300 hover:border-[#A30029] rounded-[10px] p-6 text-center transition bg-gray-50/50 relative">
               <input
                 type="file"
-                accept=".xlsx, .xls, .csv"
+                accept=".xlsx, .csv"
                 onChange={handleFileImportChange}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               />
@@ -1091,7 +1073,7 @@ export default function AdminProductsPage() {
                   {importFileName ? (
                     <span className="text-emerald-600 font-bold">Đã chọn: {importFileName}</span>
                   ) : (
-                    <span>Kéo thả hoặc bấm để chọn file .xlsx, .xls, .csv</span>
+                    <span>Kéo thả hoặc bấm để chọn file .xlsx, .csv</span>
                   )}
                 </div>
                 <p className="text-[12px] text-gray-500">Hỗ trợ file Excel bảng tính (.xlsx) hoặc tệp CSV</p>

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateCoupon } from '@/lib/coupons';
-import { hasUserPaidFirstVietqr, getUserSpendingStats, getCouponByCode } from '@/lib/db';
+import { hasUserPaidFirstVietqr, hasUserUsedCoupon, getUserSpendingStats, getCouponByCode } from '@/lib/db';
 import { getMembershipTier } from '@/lib/membership';
 import { authenticateRequest } from '@/lib/auth';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request);
-    
+
     // Anti-brute-force rate limiting: max 15 coupon checks per minute per IP
     const rateCheck = checkRateLimit(`coupon_val:${ip}`, 15, 60000);
     if (!rateCheck.allowed) {
@@ -86,6 +86,17 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           message: result.message || 'Mã giảm giá không hợp lệ',
+          discountAmount: 0,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (result.coupon?.isOneTimeUse && targetUserId && (await hasUserUsedCoupon(targetUserId, result.coupon.code))) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Mã "${result.coupon.code}" chỉ được sử dụng 1 lần cho mỗi tài khoản`,
           discountAmount: 0,
         },
         { status: 400 }

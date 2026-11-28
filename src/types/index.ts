@@ -10,6 +10,7 @@ export interface User {
   role: UserRole;
   branchId?: number | null;
   isActive?: boolean;
+  tokenVersion?: number;
   walletBalance?: number;
   token?: string;
   createdAt?: string;
@@ -102,6 +103,7 @@ export interface Order {
   shippingFee?: number;
   discountAmount?: number;
   couponCode?: string | null;
+  freeshipCouponCode?: string | null;
   groupCode?: string | null;
   status: OrderStatus;
   paymentMethod: PaymentMethod;

@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkDatabaseHealth } from '@/lib/db';
 import { getPublicPaymentConfig } from '@/lib/sepay';
-import { authenticateRequest } from '@/lib/auth';
+import { resolveLiveAdmin } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const authUser = authenticateRequest(request);
-    // Unauthenticated probes only get minimal liveness status so internal DB/bank info stays private
-    if (!authUser || authUser.role !== 'admin') {
+    try {
+      await resolveLiveAdmin(request);
+    } catch {
+      // Unauthenticated or non-admin probes only get minimal liveness status so internal DB/bank info stays private
       return NextResponse.json({
         status: 'ok',
         timestamp: new Date().toISOString(),

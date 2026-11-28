@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateCategory, deleteCategory } from '@/lib/db';
-import { requireAdmin, AuthError } from '@/lib/auth';
+import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 
 export async function PUT(
   request: NextRequest,
@@ -8,7 +8,7 @@ export async function PUT(
 ) {
   try {
     try {
-      requireAdmin(request);
+      await resolveLiveAdmin(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
@@ -46,7 +46,7 @@ export async function DELETE(
 ) {
   try {
     try {
-      requireAdmin(request);
+      await resolveLiveAdmin(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });

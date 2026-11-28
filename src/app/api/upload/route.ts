@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import cloudinary from '@/lib/cloudinary';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
+import { hasValidImageMagicBytes } from '@/lib/security';
 
 export const runtime = 'nodejs';
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
 
 export async function POST(request: NextRequest) {
   try {
@@ -50,10 +59,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check mime type
-    if (!file.type.startsWith('image/')) {
+    // Check mime type against safe raster whitelist (blocks SVG/XSS)
+    if (!ALLOWED_IMAGE_MIME_TYPES.has((file.type || '').toLowerCase())) {
       return NextResponse.json(
-        { success: false, message: 'File tải lên phải là định dạng hình ảnh (JPG, PNG, WEBP, GIF...)' },
+        { success: false, message: 'Chỉ chấp nhận file ảnh JPG, PNG, WEBP, GIF hoặc AVIF' },
         { status: 400 }
       );
     }
@@ -67,9 +76,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Convert file to Buffer
+    // Convert file to Buffer & verify magic bytes
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    if (!hasValidImageMagicBytes(buffer)) {
+      return NextResponse.json(
+        { success: false, message: 'Nội dung file không phải định dạng ảnh hợp lệ' },
+        { status: 400 }
+      );
+    }
 
     // Upload to Cloudinary stream
     const uploadResult = await new Promise<{ secure_url: string; public_id: string }>(

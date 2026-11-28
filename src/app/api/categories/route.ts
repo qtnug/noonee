@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCategories, createCategory, ensureComboCategory } from '@/lib/db';
-import { requireAdmin, AuthError } from '@/lib/auth';
+import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 import { generateSlug } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +26,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     try {
-      requireAdmin(request);
+      await resolveLiveAdmin(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });

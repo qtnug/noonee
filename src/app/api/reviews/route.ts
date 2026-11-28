@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getReviewsByProduct, upsertReview, hasUserOrderedProduct, getUserReview } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
-import { authenticateRequest, requireAuth, AuthError } from '@/lib/auth';
+import { authenticateRequest, resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
 
     let authUser;
     try {
-      authUser = requireAuth(request);
+      authUser = await resolveLiveUser(request);
     } catch (authErr) {
       if (authErr instanceof AuthError) {
         return NextResponse.json({ success: false, message: authErr.message }, { status: authErr.status });
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
     }
 
     const prodId = parseInt(String(productId));
-    const userIdNum = authUser.userId;
+    const userIdNum = authUser.id;
 
     // Requirement: User MUST have ordered the product
     const hasOrdered = await hasUserOrderedProduct(prodId, userIdNum, orderCode);

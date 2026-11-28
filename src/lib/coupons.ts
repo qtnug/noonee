@@ -6,7 +6,15 @@ import { MembershipTierName } from './membership';
 export function generateRandomCouponCode(prefix: string = 'NOONEE'): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let rand = '';
-  for (let i = 0; i < 5; i++) {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < 6; i++) {
+      rand += chars.charAt(bytes[i] % chars.length);
+    }
+    return `${prefix}_${rand}`;
+  }
+  for (let i = 0; i < 6; i++) {
     rand += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return `${prefix}_${rand}`;

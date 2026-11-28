@@ -26,7 +26,7 @@ import {
   CiCircleChevDown as TrendingDown,
   CiSaveDown2 as Download,
 } from 'react-icons/ci';
-import * as XLSX from 'xlsx';
+import { exportSheetsToXlsx, type ExcelSheetInput } from '@/lib/excelClient';
 import { formatVND } from '@/lib/utils';
 import { getMembershipTier } from '@/lib/membership';
 import { Order } from '@/types';
@@ -132,9 +132,8 @@ export default function AdminOverviewPage() {
     all: 'Toàn thời gian',
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!stats) return;
-    const wb = XLSX.utils.book_new();
     const branchLabel =
       selectedBranch === '1'
         ? 'Cơ sở 1 (120 Yên Lãng)'
@@ -142,48 +141,53 @@ export default function AdminOverviewPage() {
         ? 'Cơ sở 2 (269 Cầu Giấy)'
         : 'Toàn hệ thống';
 
-    const overviewSheet = XLSX.utils.json_to_sheet([
-      { 'Chỉ số': 'Kỳ báo cáo', 'Giá trị': periodLabels[period] || period },
-      { 'Chỉ số': 'Cơ sở áp dụng', 'Giá trị': branchLabel },
-      { 'Chỉ số': 'Tổng doanh thu (VNĐ)', 'Giá trị': stats.totalRevenue || 0 },
-      { 'Chỉ số': 'Tổng đơn hàng', 'Giá trị': stats.totalOrders || 0 },
-      { 'Chỉ số': 'Đơn hoàn thành', 'Giá trị': stats.completedOrders || 0 },
-      { 'Chỉ số': 'Đơn đã hủy', 'Giá trị': stats.cancelledOrders || 0 },
-      { 'Chỉ số': 'Giá trị TB / Đơn (AOV)', 'Giá trị': stats.averageOrderValue || 0 },
-      { 'Chỉ số': 'Tổng phần ăn đã bán', 'Giá trị': stats.totalItemsSold || 0 },
-      { 'Chỉ số': 'Tổng khách hàng thành viên', 'Giá trị': stats.totalCustomers || 0 },
-      { 'Chỉ số': 'Điểm đánh giá trung bình', 'Giá trị': stats.reviewSummary?.averageRating || 0 },
-      { 'Chỉ số': 'Tổng lượt đánh giá', 'Giá trị': stats.reviewSummary?.totalReviews || 0 },
-    ]);
-    XLSX.utils.book_append_sheet(wb, overviewSheet, 'TongQuan');
+    const sheets: ExcelSheetInput[] = [
+      {
+        name: 'TongQuan',
+        rows: [
+          { 'Chỉ số': 'Kỳ báo cáo', 'Giá trị': periodLabels[period] || period },
+          { 'Chỉ số': 'Cơ sở áp dụng', 'Giá trị': branchLabel },
+          { 'Chỉ số': 'Tổng doanh thu (VNĐ)', 'Giá trị': stats.totalRevenue || 0 },
+          { 'Chỉ số': 'Tổng đơn hàng', 'Giá trị': stats.totalOrders || 0 },
+          { 'Chỉ số': 'Đơn hoàn thành', 'Giá trị': stats.completedOrders || 0 },
+          { 'Chỉ số': 'Đơn đã hủy', 'Giá trị': stats.cancelledOrders || 0 },
+          { 'Chỉ số': 'Giá trị TB / Đơn (AOV)', 'Giá trị': stats.averageOrderValue || 0 },
+          { 'Chỉ số': 'Tổng phần ăn đã bán', 'Giá trị': stats.totalItemsSold || 0 },
+          { 'Chỉ số': 'Tổng khách hàng thành viên', 'Giá trị': stats.totalCustomers || 0 },
+          { 'Chỉ số': 'Điểm đánh giá trung bình', 'Giá trị': stats.reviewSummary?.averageRating || 0 },
+          { 'Chỉ số': 'Tổng lượt đánh giá', 'Giá trị': stats.reviewSummary?.totalReviews || 0 },
+        ],
+      },
+    ];
 
     if (stats.dailyRevenueTrend?.length) {
-      const trendSheet = XLSX.utils.json_to_sheet(
-        stats.dailyRevenueTrend.map((d: any) => ({
+      sheets.push({
+        name: 'DoanhThuTheoNgay',
+        rows: stats.dailyRevenueTrend.map((d: any) => ({
           'Ngày / Khung giờ': d.label,
           'Doanh thu (VNĐ)': d.revenue,
           'Số đơn hợp lệ': d.orders,
-        }))
-      );
-      XLSX.utils.book_append_sheet(wb, trendSheet, 'DoanhThuTheoNgay');
+        })),
+      });
     }
 
     if (stats.topProducts?.length) {
-      const prodSheet = XLSX.utils.json_to_sheet(
-        stats.topProducts.map((p: any, i: number) => ({
+      sheets.push({
+        name: 'TopMonBanChay',
+        rows: stats.topProducts.map((p: any, i: number) => ({
           'Hạng': i + 1,
           'Tên món': p.name,
           'Số phần đã bán': p.quantity,
           'Số đơn': p.orderCount || 0,
           'Doanh thu (VNĐ)': p.revenue,
-        }))
-      );
-      XLSX.utils.book_append_sheet(wb, prodSheet, 'TopMonBanChay');
+        })),
+      });
     }
 
     if (stats.topCustomers?.length) {
-      const cusSheet = XLSX.utils.json_to_sheet(
-        stats.topCustomers.map((c: any, i: number) => ({
+      sheets.push({
+        name: 'KhachHangVIP',
+        rows: stats.topCustomers.map((c: any, i: number) => ({
           'Hạng': i + 1,
           'Họ tên': c.fullName,
           'Tên đăng nhập': c.username || '',
@@ -191,9 +195,8 @@ export default function AdminOverviewPage() {
           'Hạng thành viên': getMembershipTier(c.totalSpent).name,
           'Số đơn': c.orderCount,
           'Tổng chi tiêu (VNĐ)': c.totalSpent,
-        }))
-      );
-      XLSX.utils.book_append_sheet(wb, cusSheet, 'KhachHangVIP');
+        })),
+      });
     }
 
     const reviewRows = [
@@ -213,11 +216,11 @@ export default function AdminOverviewPage() {
       })),
     ];
     if (reviewRows.length) {
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reviewRows), 'DanhGiaMonAn');
+      sheets.push({ name: 'DanhGiaMonAn', rows: reviewRows });
     }
 
     const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    XLSX.writeFile(wb, `NooNee_BaoCao_${period}_CS${selectedBranch}_${dateStamp}.xlsx`);
+    await exportSheetsToXlsx(sheets, `NooNee_BaoCao_${period}_CS${selectedBranch}_${dateStamp}.xlsx`);
     setToastMessage('Đã xuất file báo cáo Excel (.xlsx) thành công!');
     setTimeout(() => setToastMessage(null), 3000);
   };
