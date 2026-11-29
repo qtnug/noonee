@@ -1,4 +1,4 @@
-import { Branch } from '@/types';
+import type { Branch } from '../types/index.ts';
 
 export const BRANCHES: Branch[] = [
   {

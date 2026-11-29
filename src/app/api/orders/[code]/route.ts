@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getOrderByCode, updateOrderStatus, cancelOrder, logAdminAction, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, isPortalRole, AuthError } from '@/lib/auth';
 import { maskPhoneNumber } from '@/lib/utils';
-import { OrderStatus } from '@/types';
+import { OrderStatus, PaymentStatus } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
 const VALID_STATUSES: OrderStatus[] = ['Pending', 'Processing', 'Delivering', 'Completed', 'Cancelled'];
+const VALID_PAYMENT_STATUSES: PaymentStatus[] = ['Unpaid', 'Paid', 'Failed'];
 
 export async function GET(
   request: NextRequest,
@@ -87,8 +88,13 @@ export async function PATCH(
       throw authErr;
     }
 
-    const body = await request.json();
-    const { status, paymentStatus, cancelReason, action } = body;
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+    }
+    const { status, paymentStatus, cancelReason, action } = body || {};
 
     const existingOrder = await getOrderByCode(params.code);
     if (!existingOrder) {
@@ -146,28 +152,50 @@ export async function PATCH(
       );
     }
 
-    // Validate status value (H16)
-    if (status && !VALID_STATUSES.includes(status)) {
+    if (status === undefined && paymentStatus === undefined && cancelReason === undefined) {
+      return NextResponse.json(
+        { success: false, message: 'Cần cung cấp ít nhất một trường cần cập nhật' },
+        { status: 400 }
+      );
+    }
+
+    // Validate status & paymentStatus values
+    if (status !== undefined && !VALID_STATUSES.includes(status)) {
       return NextResponse.json(
         { success: false, message: `Trạng thái "${status}" không hợp lệ` },
         { status: 400 }
       );
     }
+    if (paymentStatus !== undefined && !VALID_PAYMENT_STATUSES.includes(paymentStatus)) {
+      return NextResponse.json(
+        { success: false, message: `Trạng thái thanh toán "${paymentStatus}" không hợp lệ` },
+        { status: 400 }
+      );
+    }
 
     const success = await updateOrderStatus(params.code, status, paymentStatus, cancelReason);
-    if (success) {
-      await logAdminAction({
-        adminId: liveUser.id,
-        adminName: liveUser.fullName || liveUser.username,
-        adminRole: liveUser.role,
-        branchId: orderBranch,
-        action: 'UPDATE_ORDER_STATUS',
-        targetType: 'Order',
-        targetId: params.code,
-        details: `Đổi trạng thái: ${existingOrder.status} -> ${status}${paymentStatus ? ` (Thanh toán: ${paymentStatus})` : ''}`,
-      });
+    if (!success) {
+      return NextResponse.json(
+        { success: false, message: 'Không thể cập nhật đơn hàng (đơn có thể đã hoàn tất hoặc bị hủy)' },
+        { status: 409 }
+      );
     }
-    return NextResponse.json({ success, message: 'Cập nhật trạng thái đơn hàng thành công' });
+
+    const statusChangeText = status
+      ? `Đổi trạng thái: ${existingOrder.status} -> ${status}`
+      : `Giữ trạng thái: ${existingOrder.status}`;
+    await logAdminAction({
+      adminId: liveUser.id,
+      adminName: liveUser.fullName || liveUser.username,
+      adminRole: liveUser.role,
+      branchId: orderBranch,
+      action: 'UPDATE_ORDER_STATUS',
+      targetType: 'Order',
+      targetId: params.code,
+      details: `${statusChangeText}${paymentStatus ? ` (Thanh toán: ${paymentStatus})` : ''}`,
+    });
+
+    return NextResponse.json({ success: true, message: 'Cập nhật trạng thái đơn hàng thành công' });
   } catch (error: any) {
     console.error('Error updating order status:', error);
     if (isDatabaseError(error)) {

@@ -1,11 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getProducts, createProduct, logAdminAction } from '@/lib/db';
+import { getProducts, createProduct, logAdminAction, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { generateSlug } from '@/lib/utils';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
+
+function mapCatalogSqlError(error: any, fallbackMsg: string) {
+  const num = Number(error?.number ?? error?.originalError?.info?.number);
+  if (num === 547 || num === 2627 || num === 2601) {
+    return NextResponse.json(
+      { success: false, message: 'Dữ liệu món ăn bị trùng lặp hoặc tham chiếu danh mục không hợp lệ' },
+      { status: 409 }
+    );
+  }
+  if (num === 515) {
+    return NextResponse.json(
+      { success: false, message: 'Thiếu trường dữ liệu bắt buộc cho món ăn' },
+      { status: 400 }
+    );
+  }
+  if (isDatabaseError(error)) {
+    return NextResponse.json(
+      { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+      { status: 503 }
+    );
+  }
+  return NextResponse.json({ success: false, message: fallbackMsg }, { status: 500 });
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -21,16 +44,18 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const categoryId = searchParams.get('categoryId') ? parseInt(searchParams.get('categoryId')!) : undefined;
+    const categoryId = searchParams.get('categoryId') ? parseInt(searchParams.get('categoryId')!, 10) : undefined;
     const rawSearch = searchParams.get('search') || undefined;
     const search = rawSearch ? sanitizeText(rawSearch, 100) : undefined;
     const isFeatured =
       searchParams.get('featured') === 'true' ||
       searchParams.get('isFeatured') === 'true';
     const branchParam = searchParams.get('branchId') || searchParams.get('branch');
-    const branchId = branchParam === 'all' ? 'all' : branchParam ? parseInt(branchParam) : undefined;
-    const page = searchParams.get('page') ? parseInt(searchParams.get('page')!) : undefined;
-    const limit = searchParams.get('limit') ? Math.min(200, Math.max(1, parseInt(searchParams.get('limit')!))) : 200;
+    const branchId = branchParam === 'all' ? 'all' : branchParam ? parseInt(branchParam, 10) : undefined;
+    const rawPage = searchParams.get('page') ? parseInt(searchParams.get('page')!, 10) : NaN;
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : undefined;
+    const rawLimit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!, 10) : NaN;
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, rawLimit) : 200;
 
     const products = await getProducts({ categoryId, search, isFeatured, branchId, page, limit });
     return NextResponse.json(
@@ -45,7 +70,7 @@ export async function GET(request: NextRequest) {
     );
   } catch (error: any) {
     console.error('Error fetching products:', error);
-    return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi lấy danh sách món ăn' }, { status: 500 });
+    return mapCatalogSqlError(error, 'Đã xảy ra lỗi khi lấy danh sách món ăn');
   }
 }
 
@@ -77,30 +102,60 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
-    if (!body.name || !body.price || !body.categoryId) {
-      return NextResponse.json({ success: false, message: 'Vui lòng cung cấp đầy đủ tên món, giá và danh mục' }, { status: 400 });
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
     }
 
-    const cleanName = sanitizeText(body.name, 150);
+    const cleanName = sanitizeText(body?.name, 150);
+    const parsedPrice = Number(body?.price);
+    const parsedCategoryId = Number(body?.categoryId);
+
+    if (!cleanName || !Number.isFinite(parsedPrice) || parsedPrice < 0 || !Number.isInteger(parsedCategoryId) || parsedCategoryId < 1) {
+      return NextResponse.json(
+        { success: false, message: 'Vui lòng cung cấp tên món, giá (>= 0) và danh mục hợp lệ' },
+        { status: 400 }
+      );
+    }
+
+    const parsedPrepTime = body?.prepTime !== undefined ? Number(body.prepTime) : 15;
+    if (!Number.isInteger(parsedPrepTime) || parsedPrepTime < 1) {
+      return NextResponse.json({ success: false, message: 'Thời gian chuẩn bị phải là số nguyên >= 1' }, { status: 400 });
+    }
+
+    let resolvedBranchId: number | null;
+    if (liveUser.role === 'manager') {
+      resolvedBranchId = liveUser.branchId || 1;
+    } else if (body.branchId === null || body.branchId === undefined || body.branchId === '') {
+      resolvedBranchId = null;
+    } else {
+      const bNum = Number(body.branchId);
+      if (bNum !== 1 && bNum !== 2) {
+        return NextResponse.json({ success: false, message: 'Cơ sở không hợp lệ (chỉ nhận null, 1 hoặc 2)' }, { status: 400 });
+      }
+      resolvedBranchId = bNum;
+    }
+
+    if (body.toppings !== undefined && !Array.isArray(body.toppings)) {
+      return NextResponse.json({ success: false, message: 'Danh sách topping không hợp lệ' }, { status: 400 });
+    }
+
     const cleanDesc = sanitizeText(body.description || '', 1000);
-    const slug = body.slug || generateSlug(cleanName);
-    const resolvedBranchId =
-      liveUser.role === 'manager'
-        ? (liveUser.branchId || 1)
-        : (body.branchId ? Number(body.branchId) : null);
+    const slug = body.slug ? generateSlug(sanitizeText(body.slug, 150)) : generateSlug(cleanName);
 
     const newProduct = await createProduct({
-      categoryId: Number(body.categoryId),
+      categoryId: parsedCategoryId,
       name: cleanName,
       slug,
       description: cleanDesc,
-      price: Math.max(0, Number(body.price)),
-      image: body.image || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
-      isAvailable: body.isAvailable ?? true,
-      isFeatured: body.isFeatured ?? false,
+      price: Math.round(parsedPrice),
+      image: body.image ? String(body.image).trim().slice(0, 500) : 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
+      isAvailable: body.isAvailable !== undefined ? Boolean(body.isAvailable) : true,
+      isFeatured: body.isFeatured !== undefined ? Boolean(body.isFeatured) : false,
       rating: 5.0,
-      prepTime: body.prepTime ? Number(body.prepTime) : 15,
+      prepTime: parsedPrepTime,
       branchId: resolvedBranchId,
       toppings: body.toppings || [],
     });
@@ -113,12 +168,12 @@ export async function POST(request: NextRequest) {
       action: 'CREATE_PRODUCT',
       targetType: 'Product',
       targetId: String(newProduct.id),
-      details: `Thêm món "${cleanName}" (${Number(body.price).toLocaleString('vi-VN')}đ)`,
+      details: `Thêm món "${cleanName}" (${Math.round(parsedPrice).toLocaleString('vi-VN')}đ)`,
     });
 
     return NextResponse.json({ success: true, data: newProduct }, { status: 201 });
   } catch (error: any) {
     console.error('Error creating product:', error);
-    return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi khi tạo món ăn mới' }, { status: 500 });
+    return mapCatalogSqlError(error, 'Đã xảy ra lỗi khi tạo món ăn mới');
   }
 }

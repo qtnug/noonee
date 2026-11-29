@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { parseOrderCodeFromMemo } from '@/lib/sepay';
-import { updateOrderStatus, getOrderByCode } from '@/lib/db';
+import { markOrderPaid, getOrderByCode, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
 function safeTokenEquals(a: string, b: string): boolean {
@@ -32,8 +32,10 @@ export async function POST(request: NextRequest) {
     }
 
     const authHeader = (request.headers.get('authorization') || '').trim();
-    // Sepay sends authorization as "Apikey <TOKEN>" or raw token
-    const tokenFromHeader = authHeader.startsWith('Apikey ') ? authHeader.slice(7).trim() : authHeader;
+    // Sepay sends authorization as "Apikey <TOKEN>" (case-insensitive prefix) or raw token
+    const tokenFromHeader = /^apikey\s+/i.test(authHeader)
+      ? authHeader.replace(/^apikey\s+/i, '').trim()
+      : authHeader;
 
     if (!tokenFromHeader || !safeTokenEquals(tokenFromHeader, expectedToken.trim())) {
       console.warn('[Sepay Webhook] Unauthorized: Token mismatch');
@@ -43,10 +45,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const payload = await request.json();
-    if (payload.transferType && String(payload.transferType).toLowerCase() !== 'in') {
-      return NextResponse.json({ success: false, message: 'Giao dịch không phải tiền vào' }, { status: 400 });
+    let payload: any;
+    try {
+      payload = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON webhook không hợp lệ' }, { status: 400 });
     }
+
+    if (!payload || typeof payload !== 'object') {
+      return NextResponse.json({ success: false, message: 'Payload webhook không hợp lệ' }, { status: 400 });
+    }
+
+    if (payload.transferType && String(payload.transferType).toLowerCase() !== 'in') {
+      return NextResponse.json({ success: true, ignored: true, message: 'Bỏ qua giao dịch không phải tiền vào' });
+    }
+
     const configuredAcc = (process.env.SEPAY_BANK_ACCOUNT || '').replace(/[^a-zA-Z0-9]/g, '');
     if (configuredAcc && payload.accountNumber) {
       const incomingAcc = String(payload.accountNumber).replace(/[^a-zA-Z0-9]/g, '');
@@ -66,7 +79,8 @@ export async function POST(request: NextRequest) {
 
     if (!orderCode) {
       return NextResponse.json({
-        success: false,
+        success: true,
+        ignored: true,
         message: 'Không tìm thấy mã đơn hàng (NOONEE...) trong nội dung chuyển khoản',
       });
     }
@@ -86,7 +100,8 @@ export async function POST(request: NextRequest) {
 
     if (!order) {
       return NextResponse.json({
-        success: false,
+        success: true,
+        ignored: true,
         message: `Không tìm thấy đơn hàng ${orderCode}`,
       });
     }
@@ -94,8 +109,10 @@ export async function POST(request: NextRequest) {
     // Check if order is already cancelled or already paid
     if (order.status === 'Cancelled') {
       return NextResponse.json({
-        success: false,
+        success: true,
+        ignored: true,
         message: `Đơn hàng ${orderCode} đã bị hủy trước đó`,
+        orderCode,
       });
     }
 
@@ -117,9 +134,25 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // Update order payment status to Paid
-    const updated = await updateOrderStatus(orderCode, order.status, 'Paid');
-    if (!updated) return NextResponse.json({ success: false, message: 'Không cập nhật được trạng thái thanh toán' }, { status: 500 });
+    // Atomically mark paymentStatus = 'Paid' without clobbering concurrent Orders.status transitions
+    const updated = await markOrderPaid(orderCode);
+    if (!updated) {
+      const latest = await getOrderByCode(orderCode);
+      if (latest?.status === 'Cancelled') {
+        return NextResponse.json(
+          { success: false, message: `Đơn hàng ${orderCode} đã bị hủy trước khi xác nhận thanh toán`, orderCode },
+          { status: 409 }
+        );
+      }
+      if (latest?.paymentStatus === 'Paid') {
+        return NextResponse.json({
+          success: true,
+          message: `Đơn hàng ${orderCode} đã được thanh toán trước đó`,
+          orderCode,
+        });
+      }
+      return NextResponse.json({ success: false, message: 'Không cập nhật được trạng thái thanh toán' }, { status: 500 });
+    }
 
     return NextResponse.json({
       success: true,
@@ -128,6 +161,12 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('[Sepay Webhook Error]:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ success: false, message: 'Đã xảy ra lỗi xử lý webhook' }, { status: 500 });
   }
 }

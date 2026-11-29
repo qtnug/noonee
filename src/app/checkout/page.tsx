@@ -21,9 +21,12 @@ import {
 } from 'react-icons/ci';
 import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { formatVND } from '@/lib/utils';
 import { validateCoupon } from '@/lib/coupons';
-import { Coupon, GroupOrder } from '@/types';
+import { calculateOrderPricing } from '@/lib/orderRules';
+import { getBranchById } from '@/lib/branches';
+import { Coupon, GroupOrder, Product } from '@/types';
 import { MembershipTierInfo } from '@/lib/membership';
 import AddressAutocompleteInput from '@/components/AddressAutocompleteInput';
 import { DistanceCalculationResult } from '@/lib/goong';
@@ -37,13 +40,16 @@ function CheckoutContent() {
   const { cart, totalPrice, clearCart, isLoaded: isCartLoaded } = useCart();
   const { user, isLoading, getAuthHeader } = useAuth();
   const { currentBranch } = useBranch();
+  const toast = useToast();
 
   const [groupOrder, setGroupOrder] = useState<GroupOrder | null>(null);
+  const [groupCatalog, setGroupCatalog] = useState<Product[]>([]);
   const [isLoadingGroup, setIsLoadingGroup] = useState(false);
 
   const [customerName, setCustomerName] = useState(user?.fullName || '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [deliveryAddress, setDeliveryAddress] = useState(user?.address || '');
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'Sepay' | 'COD'>('Sepay');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -113,18 +119,32 @@ function CheckoutContent() {
   useEffect(() => {
     if (groupCodeParam) {
       setIsLoadingGroup(true);
-      fetch(`/api/group/${groupCodeParam}`)
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success && d.data) {
-            setGroupOrder(d.data);
-            if (!customerName && d.data.hostName) {
-              setCustomerName(d.data.hostName);
-            }
+      fetch(`/api/group/${groupCodeParam}`, { cache: 'no-store' })
+        .then(async (r) => {
+          const d = await r.json().catch(() => null);
+          if (!r.ok || !d?.success || !d?.data) {
+            setErrorMsg(d?.message || 'Không thể tải thông tin đơn nhóm');
+            return;
+          }
+          setGroupOrder(d.data);
+          if (!customerName && d.data.hostName) {
+            setCustomerName(d.data.hostName);
           }
         })
-        .catch((err) => console.error('Error fetching group order in checkout:', err))
+        .catch((err) => {
+          console.error('Error fetching group order in checkout:', err);
+          setErrorMsg('Không thể kết nối máy chủ để tải thông tin đơn nhóm');
+        })
         .finally(() => setIsLoadingGroup(false));
+
+      fetch('/api/products?limit=200')
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.success && Array.isArray(d.data)) {
+            setGroupCatalog(d.data);
+          }
+        })
+        .catch(() => {});
     }
   }, [groupCodeParam]);
 
@@ -171,19 +191,78 @@ function CheckoutContent() {
     }
   };
 
+  const effectiveBranch = useMemo(
+    () => (groupOrder ? getBranchById(groupOrder.branchId ?? currentBranch.id) : currentBranch),
+    [groupOrder, currentBranch]
+  );
+
+  const [distanceData, setDistanceData] = useState<DistanceCalculationResult | null>(null);
+  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
+  const isOutOfRange = Boolean(distanceData && (distanceData.isOutOfRange || distanceData.distanceKm > 15));
+
+  const handleDistanceCalculated = useCallback((dist: DistanceCalculationResult | null) => {
+    setDistanceData(dist);
+    setIsCalculatingDistance(false);
+  }, []);
+
+  const handleCalculatingChange = useCallback((isCalc: boolean) => {
+    setIsCalculatingDistance(isCalc);
+  }, []);
+
   const effectiveTotalPrice = groupOrder ? (groupOrder.subtotal || 0) : totalPrice;
 
-  const cartProductItems = cart.map((it) => ({
-    categoryId: it.product.categoryId,
-    isFeatured: it.product.isFeatured,
-    name: it.product.name,
-  }));
+  const baseShippingFee = distanceData ? distanceData.shippingFee : 15000;
+  const pricing = calculateOrderPricing({
+    subtotal: effectiveTotalPrice,
+    baseShippingFee,
+    memberShippingDiscount: tierInfo?.shippingDiscount || 0,
+    foodCouponDiscount: foodDiscountAmount,
+    groupDiscountAmount: groupOrder ? (groupOrder.discountAmount || 0) : 0,
+    freeshipCoupon: appliedFreeshipCoupon
+      ? {
+          code: appliedFreeshipCoupon.code,
+          discountValue: appliedFreeshipCoupon.discountValue,
+          discountAmount: freeshipDiscountAmount,
+        }
+      : null,
+    walletBalance,
+    useWallet,
+  });
+
+  const memberShippingDiscount = pricing.memberShippingDiscount;
+  const freeshipCouponDiscount = pricing.freeshipCouponDiscount;
+  const effectiveShippingFee = pricing.finalShippingFee;
+  const walletDeduction = pricing.walletDeduction;
+  const finalTotal = pricing.finalTotal;
+  const isFullyCoveredByWallet = pricing.isFullyPaidByWallet;
+  const effectiveValidationPaymentMethod = isFullyCoveredByWallet ? 'Wallet' : paymentMethod;
+
+  const cartProductItems = useMemo(() => {
+    if (groupOrder) {
+      const catalogMap = new Map(groupCatalog.map((p) => [p.id, p]));
+      return groupOrder.members.flatMap((m) =>
+        (m.items || []).map((it) => {
+          const prod = catalogMap.get(Number(it.productId));
+          return {
+            categoryId: prod?.categoryId,
+            isFeatured: prod?.isFeatured,
+            name: prod?.name || it.productName,
+          };
+        })
+      );
+    }
+    return cart.map((it) => ({
+      categoryId: it.product.categoryId,
+      isFeatured: it.product.isFeatured,
+      name: it.product.name,
+    }));
+  }, [groupOrder, groupCatalog, cart]);
 
   // Sorted food coupons with discount recommendation
   const sortedFoodCoupons = useMemo(() => {
     const list = allCoupons.filter(c => c.couponType === 'food_discount' || !c.couponType);
     return list.map((c) => {
-      const check = validateCoupon(c.code, effectiveTotalPrice, paymentMethod, isNewUser, tierInfo?.tier, cartProductItems, allCoupons);
+      const check = validateCoupon(c.code, effectiveTotalPrice, effectiveValidationPaymentMethod, isNewUser, tierInfo?.tier, cartProductItems, allCoupons);
       return {
         coupon: c,
         check,
@@ -194,13 +273,13 @@ function CheckoutContent() {
       if (!a.check.valid && b.check.valid) return 1;
       return b.discountAmount - a.discountAmount;
     });
-  }, [allCoupons, effectiveTotalPrice, paymentMethod, isNewUser, tierInfo, cartProductItems]);
+  }, [allCoupons, effectiveTotalPrice, effectiveValidationPaymentMethod, isNewUser, tierInfo, cartProductItems]);
 
   // Sorted freeship coupons
   const sortedFreeshipCoupons = useMemo(() => {
     const list = allCoupons.filter(c => c.couponType === 'freeship');
     return list.map((c) => {
-      const check = validateCoupon(c.code, effectiveTotalPrice, paymentMethod, isNewUser, tierInfo?.tier, cartProductItems, allCoupons);
+      const check = validateCoupon(c.code, effectiveTotalPrice, effectiveValidationPaymentMethod, isNewUser, tierInfo?.tier, cartProductItems, allCoupons);
       return {
         coupon: c,
         check,
@@ -211,7 +290,7 @@ function CheckoutContent() {
       if (!a.check.valid && b.check.valid) return 1;
       return 0;
     });
-  }, [allCoupons, effectiveTotalPrice, paymentMethod, isNewUser, tierInfo, cartProductItems]);
+  }, [allCoupons, effectiveTotalPrice, effectiveValidationPaymentMethod, isNewUser, tierInfo, cartProductItems]);
 
   const bestFoodCoupon = useMemo(() => {
     const first = sortedFoodCoupons[0];
@@ -225,32 +304,64 @@ function CheckoutContent() {
     return null;
   }, [sortedFreeshipCoupons]);
 
-  // Revalidate food coupon if subtotal changes
+  // Revalidate food coupon if subtotal, payment method, or full wallet coverage changes
   useEffect(() => {
     if (appliedFoodCoupon && effectiveTotalPrice > 0) {
-      const recheck = validateCoupon(appliedFoodCoupon.code, effectiveTotalPrice, paymentMethod, isNewUser, tierInfo?.tier, cartProductItems, [appliedFoodCoupon]);
+      const recheck = validateCoupon(
+        appliedFoodCoupon.code,
+        effectiveTotalPrice,
+        effectiveValidationPaymentMethod,
+        isNewUser,
+        tierInfo?.tier,
+        cartProductItems,
+        [appliedFoodCoupon]
+      );
       if (!recheck.valid) {
+        const clearedCode = appliedFoodCoupon.code;
+        const msg =
+          isFullyCoveredByWallet && appliedFoodCoupon.requiresVietQR
+            ? `Mã "${clearedCode}" chỉ áp dụng khi thanh toán qua VietQR nên đã được gỡ do ví ảo thanh toán 100% đơn hàng.`
+            : `Mã giảm giá "${clearedCode}" đã bị hủy: ${recheck.message || 'Không đủ điều kiện'}`;
         setAppliedFoodCoupon(null);
         setFoodDiscountAmount(0);
         setCouponSuccess('');
-        setCouponError(`Mã giảm giá "${appliedFoodCoupon.code}" đã bị hủy: ${recheck.message || 'Không đủ điều kiện'}`);
+        setCouponError(msg);
+        if (isFullyCoveredByWallet && appliedFoodCoupon.requiresVietQR) {
+          toast.info(msg);
+        }
       } else {
         setFoodDiscountAmount(recheck.discountAmount);
       }
     }
-  }, [effectiveTotalPrice, paymentMethod, isNewUser, tierInfo, appliedFoodCoupon, cart]);
+  }, [effectiveTotalPrice, effectiveValidationPaymentMethod, isFullyCoveredByWallet, isNewUser, tierInfo, appliedFoodCoupon, cartProductItems, toast]);
 
-  // Revalidate freeship coupon if subtotal changes
+  // Revalidate freeship coupon if subtotal, payment method, or full wallet coverage changes
   useEffect(() => {
     if (appliedFreeshipCoupon && effectiveTotalPrice > 0) {
-      const recheck = validateCoupon(appliedFreeshipCoupon.code, effectiveTotalPrice, paymentMethod, isNewUser, tierInfo?.tier, cartProductItems, [appliedFreeshipCoupon]);
+      const recheck = validateCoupon(
+        appliedFreeshipCoupon.code,
+        effectiveTotalPrice,
+        effectiveValidationPaymentMethod,
+        isNewUser,
+        tierInfo?.tier,
+        cartProductItems,
+        [appliedFreeshipCoupon]
+      );
       if (!recheck.valid) {
+        const clearedCode = appliedFreeshipCoupon.code;
+        const msg =
+          isFullyCoveredByWallet && appliedFreeshipCoupon.requiresVietQR
+            ? `Mã freeship "${clearedCode}" chỉ áp dụng khi thanh toán qua VietQR nên đã được gỡ do ví ảo thanh toán 100% đơn hàng.`
+            : `Mã freeship "${clearedCode}" đã bị hủy: ${recheck.message || 'Không đủ điều kiện'}`;
         setAppliedFreeshipCoupon(null);
         setFreeshipDiscountAmount(0);
-        setCouponError(`Mã freeship "${appliedFreeshipCoupon.code}" đã bị hủy: ${recheck.message || 'Không đủ điều kiện'}`);
+        setCouponError(msg);
+        if (isFullyCoveredByWallet && appliedFreeshipCoupon.requiresVietQR) {
+          toast.info(msg);
+        }
       }
     }
-  }, [effectiveTotalPrice, paymentMethod, isNewUser, tierInfo, appliedFreeshipCoupon, cart]);
+  }, [effectiveTotalPrice, effectiveValidationPaymentMethod, isFullyCoveredByWallet, isNewUser, tierInfo, appliedFreeshipCoupon, cartProductItems, toast]);
 
   const handleApplyCoupon = async (codeToApply?: string) => {
     const code = (codeToApply || couponInput).trim().toUpperCase();
@@ -270,7 +381,7 @@ function CheckoutContent() {
         body: JSON.stringify({
           code,
           subtotal: effectiveTotalPrice,
-          paymentMethod,
+          paymentMethod: effectiveValidationPaymentMethod,
           userId: user?.id,
           cartItems: cartProductItems,
         }),
@@ -316,36 +427,6 @@ function CheckoutContent() {
     setCouponSuccess('');
     setCouponError('');
   };
-
-  const [distanceData, setDistanceData] = useState<DistanceCalculationResult | null>(null);
-  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
-  const isOutOfRange = Boolean(distanceData && (distanceData.isOutOfRange || distanceData.distanceKm > 15));
-
-  const handleDistanceCalculated = useCallback((dist: DistanceCalculationResult | null) => {
-    setDistanceData(dist);
-    setIsCalculatingDistance(false);
-  }, []);
-
-  const handleCalculatingChange = useCallback((isCalc: boolean) => {
-    setIsCalculatingDistance(isCalc);
-  }, []);
-
-  const baseShippingFee = distanceData ? distanceData.shippingFee : 15000;
-  const memberShippingDiscount = tierInfo ? Math.min(baseShippingFee, tierInfo.shippingDiscount) : 0;
-  const shippingFeeAfterMember = Math.max(0, baseShippingFee - memberShippingDiscount);
-  // Freeship coupon: nếu mã là FREESHIP thì miễn toàn bộ, nếu mã freeship có discountValue thì giảm theo giá trị đó
-  const freeshipCouponDiscount = appliedFreeshipCoupon
-    ? (appliedFreeshipCoupon.code === 'FREESHIP'
-      ? shippingFeeAfterMember
-      : Math.min(shippingFeeAfterMember, freeshipDiscountAmount))
-    : 0;
-  const effectiveShippingFee = Math.max(0, shippingFeeAfterMember - freeshipCouponDiscount);
-  const totalDiscounts = foodDiscountAmount + (groupOrder ? (groupOrder.discountAmount || 0) : 0);
-  const totalBeforeWallet = Math.max(0, effectiveTotalPrice - totalDiscounts + effectiveShippingFee);
-
-  const walletDeduction = useWallet && walletBalance > 0 ? Math.min(walletBalance, totalBeforeWallet) : 0;
-  const finalTotal = Math.max(0, totalBeforeWallet - walletDeduction);
-  const isFullyCoveredByWallet = useWallet && walletDeduction > 0 && finalTotal === 0;
 
   if (isLoading || isLoadingGroup) {
     return (
@@ -422,10 +503,14 @@ function CheckoutContent() {
           const distRes = await fetch('/api/goong/distance', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ address: deliveryAddress.trim(), branchId: currentBranch.id }),
+            body: JSON.stringify({
+              ...(selectedPlaceId ? { placeId: selectedPlaceId } : {}),
+              address: deliveryAddress.trim(),
+              branchId: effectiveBranch.id,
+            }),
           });
           const distJson = await distRes.json();
-          if (distJson.success && distJson.data) {
+          if (distRes.ok && distJson.success && distJson.data) {
             currentDistanceData = distJson.data;
             setDistanceData(distJson.data);
           }
@@ -435,20 +520,27 @@ function CheckoutContent() {
       }
 
       if (currentDistanceData && (currentDistanceData.isOutOfRange || currentDistanceData.distanceKm > 15)) {
-        setErrorMsg(`Rất tiếc, quán chỉ nhận giao hàng trong bán kính 15km từ ${currentBranch.shortName}. Địa chỉ hiện tại cách quán ${currentDistanceData.distanceText}. Vui lòng chọn địa chỉ nhận món gần hơn hoặc đổi cơ sở.`);
+        setErrorMsg(`Rất tiếc, quán chỉ nhận giao hàng trong bán kính 15km từ ${effectiveBranch.shortName}. Địa chỉ hiện tại cách quán ${currentDistanceData.distanceText}. Vui lòng chọn địa chỉ nhận món gần hơn hoặc đổi cơ sở.`);
         setIsSubmitting(false);
         return;
       }
 
-      const currentBaseFee = currentDistanceData ? currentDistanceData.shippingFee : baseShippingFee;
-      const currentMemberDisc = tierInfo ? Math.min(currentBaseFee, tierInfo.shippingDiscount) : 0;
-      const currentShippingAfterMember = Math.max(0, currentBaseFee - currentMemberDisc);
-      const currentFreeshipDisc = appliedFreeshipCoupon
-        ? (appliedFreeshipCoupon.code === 'FREESHIP'
-          ? currentShippingAfterMember
-          : Math.min(currentShippingAfterMember, freeshipDiscountAmount))
-        : 0;
-      const finalShippingFee = Math.max(0, currentShippingAfterMember - currentFreeshipDisc);
+      const submitPricing = calculateOrderPricing({
+        subtotal: effectiveTotalPrice,
+        baseShippingFee: currentDistanceData ? currentDistanceData.shippingFee : baseShippingFee,
+        memberShippingDiscount: tierInfo?.shippingDiscount || 0,
+        foodCouponDiscount: foodDiscountAmount,
+        groupDiscountAmount: groupOrder ? (groupOrder.discountAmount || 0) : 0,
+        freeshipCoupon: appliedFreeshipCoupon
+          ? {
+              code: appliedFreeshipCoupon.code,
+              discountValue: appliedFreeshipCoupon.discountValue,
+              discountAmount: freeshipDiscountAmount,
+            }
+          : null,
+        walletBalance,
+        useWallet,
+      });
 
       const groupItems = groupOrder
         ? groupOrder.members.flatMap((m) =>
@@ -503,16 +595,17 @@ function CheckoutContent() {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         deliveryAddress: deliveryAddress.trim(),
+        ...(selectedPlaceId ? { placeId: selectedPlaceId } : {}),
         notes: groupOrder ? `[Đơn nhóm ${groupOrder.code}] ${notes.trim()}`.trim() : notes.trim(),
-        paymentMethod: isFullyCoveredByWallet ? 'Wallet' : paymentMethod,
+        paymentMethod: submitPricing.isFullyPaidByWallet ? 'Wallet' : paymentMethod,
         couponCode: appliedFoodCoupon ? appliedFoodCoupon.code : null,
         freeshipCouponCode: appliedFreeshipCoupon ? appliedFreeshipCoupon.code : null,
         groupCode: groupOrder ? groupOrder.code : null,
-        shippingFee: finalShippingFee,
-        useWallet: useWallet && walletDeduction > 0,
-        walletAmountUsed: walletDeduction,
-        branchId: currentBranch.id,
-        branchName: currentBranch.name,
+        shippingFee: submitPricing.finalShippingFee,
+        useWallet: useWallet && submitPricing.walletDeduction > 0,
+        walletAmountUsed: submitPricing.walletDeduction,
+        branchId: effectiveBranch.id,
+        branchName: effectiveBranch.name,
         items: orderItems,
         hp_bot_trap: hpBotTrap,
       };
@@ -523,9 +616,9 @@ function CheckoutContent() {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.message || 'Lỗi khi tạo đơn hàng');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'Lỗi khi tạo đơn hàng');
       }
 
       // Clear the individual cart if not a group order
@@ -649,7 +742,7 @@ function CheckoutContent() {
                 <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-[13px] text-gray-700 flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[#A30029] shrink-0" />
                   <span>
-                    Giao từ: <strong className="text-gray-900 font-semibold">{currentBranch.name}</strong> ({currentBranch.address})
+                    Giao từ: <strong className="text-gray-900 font-semibold">{effectiveBranch.name}</strong> ({effectiveBranch.address})
                   </span>
                 </div>
 
@@ -663,11 +756,13 @@ function CheckoutContent() {
                       setDeliveryAddress(addr);
                       if (!addr.trim()) {
                         setDistanceData(null);
+                        setSelectedPlaceId(null);
                       }
                     }}
+                    onPlaceIdChange={setSelectedPlaceId}
                     onDistanceCalculated={handleDistanceCalculated}
                     onCalculatingChange={handleCalculatingChange}
-                    branchId={currentBranch.id}
+                    branchId={effectiveBranch.id}
                     required
                   />
                 </div>
@@ -1255,15 +1350,22 @@ function CheckoutContent() {
                       </span>
                     ) : null}
                   </div>
-                  <div>
+                  <div className="text-right">
                     {isCalculatingDistance ? (
                       <span className="text-gray-400 italic text-[11px]">Đang tính...</span>
-                    ) : effectiveShippingFee === 0 ? (
+                    ) : pricing.baseShippingFee === 0 ? (
                       <span className="text-[#16a34a] font-bold">0₫ (Miễn phí)</span>
                     ) : (
-                      <span className="font-semibold text-[#181d26]">
-                        {formatVND(effectiveShippingFee)}
-                      </span>
+                      <>
+                        <span className="font-semibold text-[#181d26]">
+                          {formatVND(pricing.baseShippingFee)}
+                        </span>
+                        {effectiveShippingFee < pricing.baseShippingFee && (
+                          <span className="block text-[10px] text-[#16a34a] font-sans">
+                            Còn {effectiveShippingFee === 0 ? '0₫ (Miễn phí)' : formatVND(effectiveShippingFee)}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -1285,7 +1387,7 @@ function CheckoutContent() {
                 )}
 
                 {/* 5. Giảm giá thành viên / đơn nhóm nếu có */}
-                {memberShippingDiscount > 0 && !appliedFreeshipCoupon && (
+                {memberShippingDiscount > 0 && (
                   <div className="flex justify-between text-[#16a34a] font-medium">
                     <span>Ưu đãi thành viên ({tierInfo?.name}):</span>
                     <span>-{formatVND(memberShippingDiscount)}</span>

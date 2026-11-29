@@ -1,6 +1,62 @@
-import { Coupon } from '@/types';
-import { formatVND } from './utils';
-import { MembershipTierName } from './membership';
+import type { Coupon } from '../types/index.ts';
+import { formatVND } from './utils.ts';
+import type { MembershipTierName } from './membership.ts';
+
+const VN_TZ_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/**
+ * Parse YYYY-MM-DD or DD/MM/YYYY into Asia/Ho_Chi_Minh (UTC+7) end-of-day epoch ms (23:59:59.999+07:00).
+ * Validates calendar dates strictly (rejects rollovers like 31/02/2026) and returns null on invalid input.
+ */
+export function parseCouponExpiryEndOfDayMs(expiryDate?: string | null): number | null {
+  if (!expiryDate || typeof expiryDate !== 'string') return null;
+  const trimmed = expiryDate.trim();
+  if (!trimmed) return null;
+
+  let year: number;
+  let month: number;
+  let day: number;
+
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  const vnMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+
+  if (isoMatch) {
+    year = Number(isoMatch[1]);
+    month = Number(isoMatch[2]);
+    day = Number(isoMatch[3]);
+  } else if (vnMatch) {
+    day = Number(vnMatch[1]);
+    month = Number(vnMatch[2]);
+    year = Number(vnMatch[3]);
+  } else {
+    return null;
+  }
+
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1970 ||
+    year > 9999 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return Date.UTC(year, month - 1, day, 23, 59, 59, 999) - VN_TZ_OFFSET_MS;
+}
 
 // Helper to generate non-guessable random coupon codes
 export function generateRandomCouponCode(prefix: string = 'NOONEE'): string {
@@ -48,7 +104,8 @@ export function validateCoupon(
   isNewUser: boolean,
   userTier?: MembershipTierName | null,
   cartItems?: { categoryId?: number; isFeatured?: boolean; name?: string; [key: string]: any }[],
-  couponsList?: Coupon[]
+  couponsList?: Coupon[],
+  now: Date = new Date()
 ): ValidateCouponResult {
   const code = (inputCode || '').trim().toUpperCase();
   if (!code) {
@@ -72,12 +129,10 @@ export function validateCoupon(
     };
   }
 
-  // 1. Expiry date check
-  if (coupon.expiryDate) {
-    const now = new Date();
-    const exp = new Date(coupon.expiryDate);
-    exp.setHours(23, 59, 59, 999);
-    if (now.getTime() > exp.getTime()) {
+  // 1. Expiry date check (Asia/Ho_Chi_Minh UTC+7 end-of-day; fail closed on invalid format)
+  if (coupon.expiryDate && coupon.expiryDate.trim() !== '') {
+    const expMs = parseCouponExpiryEndOfDayMs(coupon.expiryDate);
+    if (expMs === null || now.getTime() > expMs) {
       return {
         valid: false,
         message: `Mã giảm giá "${coupon.code}" đã hết hạn sử dụng vào ngày ${coupon.expiryDate}`,
@@ -155,7 +210,7 @@ export function validateCoupon(
   if (coupon.forNewUserOnly && !isNewUser) {
     return {
       valid: false,
-      message: 'Mã VIETQR20 chỉ áp dụng cho đơn hàng đầu tiên của khách hàng mới',
+      message: `Mã ${coupon.code} chỉ áp dụng cho đơn hàng đầu tiên của khách hàng mới`,
       discountAmount: 0,
     };
   }

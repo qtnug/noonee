@@ -65,9 +65,9 @@ export default function RootLayout({
       <body className="flex flex-col min-h-screen pb-14 md:pb-0 font-sans bg-[#FFFAF0] text-[#0f172a]">
         <AuthProvider>
           <BranchProvider>
-            <FavoritesProvider>
-              <CartProvider>
-                <ToastProvider>
+            <ToastProvider>
+              <FavoritesProvider>
+                <CartProvider>
                   <Navbar />
                   <NavbarPromoMarquee />
                   <main className="flex-1">{children}</main>
@@ -76,9 +76,9 @@ export default function RootLayout({
                   <MobileBottomNav />
                   <AIChatBot />
                   <HoneypotTrap />
-                </ToastProvider>
-              </CartProvider>
-            </FavoritesProvider>
+                </CartProvider>
+              </FavoritesProvider>
+            </ToastProvider>
           </BranchProvider>
         </AuthProvider>
       </body>

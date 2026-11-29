@@ -1,4 +1,5 @@
-import type { Branch, Coupon, Product } from '../types';
+import type { Branch, Coupon, Product } from '../types/index.ts';
+import { parseCouponExpiryEndOfDayMs } from './coupons.ts';
 
 function safeNormalizeBranchId(raw: unknown): number {
   return Number(raw) === 2 ? 2 : 1;
@@ -66,13 +67,13 @@ export function getOtherBranchExclusiveProducts(
  * Keep only active, non-expired, non-exhausted coupons
  */
 export function filterActiveCoupons(coupons: Coupon[], now = new Date()): Coupon[] {
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const nowMs = now.getTime();
   return (coupons || []).filter((c) => {
     if (c.isActive === false) return false;
     if (c.usageLimit && c.usageLimit > 0 && (c.usedCount || 0) >= c.usageLimit) return false;
-    if (c.expiryDate) {
-      const exp = new Date(c.expiryDate).getTime();
-      if (!Number.isNaN(exp) && exp < todayStart) return false;
+    if (c.expiryDate && c.expiryDate.trim() !== '') {
+      const expMs = parseCouponExpiryEndOfDayMs(c.expiryDate);
+      if (expMs === null || nowMs > expMs) return false;
     }
     return true;
   });

@@ -1,11 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserById, updateUserPassword, isDatabaseError } from '@/lib/db';
 import { generateToken, resolveLiveUser, AuthError } from '@/lib/auth';
+import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const rateCheck = checkRateLimit(`change_pw:${ip}`, 10, 60000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, message: 'Bạn thao tác đổi mật khẩu quá nhanh. Vui lòng thử lại sau 1 phút.' },
+        { status: 429, headers: getRateLimitHeaders(rateCheck.limit, rateCheck.remaining, rateCheck.resetMs) }
+      );
+    }
+
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -16,7 +26,12 @@ export async function POST(request: NextRequest) {
       throw authErr;
     }
 
-    const body = await request.json();
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+    }
     const { userId, currentPassword, newPassword, confirmPassword } = body;
 
     const targetUserId = userId ? parseInt(userId) : authUser.id;

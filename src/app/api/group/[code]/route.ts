@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGroupOrderByCode } from '@/lib/db';
+import { getGroupOrderByCode, isDatabaseError } from '@/lib/db';
 import { authenticateRequest } from '@/lib/auth';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
@@ -50,6 +50,12 @@ export async function GET(
     });
   } catch (error: any) {
     console.error('Error getting group order:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi tải thông tin nhóm' },
       { status: 500 }

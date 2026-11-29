@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createGroupOrder } from '@/lib/db';
+import { createGroupOrder, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { normalizeBranchId } from '@/lib/cartUtils';
+import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,23 +27,25 @@ export async function POST(request: NextRequest) {
       }
       throw authErr;
     }
-    let hostName = authUser.username || '';
-    let hostUserId = authUser.id;
 
-    try {
-      const body = await request.json();
-      if (body.hostName && body.hostName.trim()) {
-        hostName = body.hostName.trim();
+    let body: any = {};
+    const rawBody = await request.text();
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
       }
-    } catch {
-      // Body might be empty, use authUser or default
     }
 
-    if (!hostName) {
-      hostName = 'Trưởng nhóm';
-    }
+    const hostUserId = authUser.id;
+    const hostName =
+      sanitizeText(body?.hostName, 80) ||
+      sanitizeText(authUser.fullName || authUser.username, 80) ||
+      'Trưởng nhóm';
+    const branchId = normalizeBranchId(body?.branchId);
 
-    const group = await createGroupOrder({ hostName, hostUserId });
+    const group = await createGroupOrder({ hostName, hostUserId, branchId });
     const hostMember = group.members[0];
 
     return NextResponse.json({
@@ -52,6 +56,12 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error creating group order:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi tạo nhóm đặt đơn' },
       { status: 500 }

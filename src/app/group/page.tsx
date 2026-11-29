@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   CiUser as Users,
   CiCirclePlus as PlusCircle,
@@ -10,24 +11,47 @@ import {
   CiCircleChevRight as ArrowRight,
   CiCircleCheck as ShieldCheck,
   CiRedo as Loader2,
+  CiMapPin as MapPin,
 } from 'react-icons/ci';
 import { useAuth } from '@/context/AuthContext';
+import { useBranch } from '@/context/BranchContext';
+import { BRANCHES } from '@/lib/branches';
 
 export default function GroupOrderLandingPage() {
   const router = useRouter();
-  const { user, getAuthHeader } = useAuth();
+  const { user, isLoading, getAuthHeader } = useAuth();
+  const { currentBranch, isBranchReady } = useBranch();
 
   const [activeTab, setActiveTab] = useState<'create' | 'join'>('create');
   const [hostName, setHostName] = useState(user?.fullName || '');
+  const [selectedBranchId, setSelectedBranchId] = useState<number>(currentBranch?.id || 1);
   const [groupCode, setGroupCode] = useState('');
   const [joinName, setJoinName] = useState(user?.fullName || '');
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const hasChosenBranchRef = useRef(false);
+
+  useEffect(() => {
+    if (isBranchReady && !hasChosenBranchRef.current && currentBranch?.id) {
+      setSelectedBranchId(currentBranch.id);
+    }
+  }, [isBranchReady, currentBranch?.id]);
+
+  useEffect(() => {
+    const fallbackName = user?.fullName || user?.username || '';
+    if (!fallbackName) return;
+    setHostName((prev) => (prev.trim() ? prev : fallbackName));
+    setJoinName((prev) => (prev.trim() ? prev : fallbackName));
+  }, [user?.fullName, user?.username]);
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!user) {
+      setErrorMsg('Vui lòng đăng nhập tài khoản trước khi tạo phòng nhóm.');
+      return;
+    }
     const name = hostName.trim() || user?.fullName || 'Trưởng nhóm';
 
     setIsCreating(true);
@@ -35,11 +59,11 @@ export default function GroupOrderLandingPage() {
       const res = await fetch('/api/group/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-        body: JSON.stringify({ hostName: name }),
+        body: JSON.stringify({ hostName: name, branchId: selectedBranchId }),
       });
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.message || 'Không thể tạo nhóm');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'Không thể tạo nhóm');
       }
 
       // Save member id in localStorage for this group
@@ -59,6 +83,10 @@ export default function GroupOrderLandingPage() {
   const handleJoinGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!user) {
+      setErrorMsg('Vui lòng đăng nhập tài khoản trước khi tham gia phòng nhóm.');
+      return;
+    }
     const code = groupCode.trim().toUpperCase();
     const name = joinName.trim() || user?.fullName;
 
@@ -73,14 +101,19 @@ export default function GroupOrderLandingPage() {
 
     setIsJoining(true);
     try {
+      const storedMemberId =
+        typeof window !== 'undefined' ? localStorage.getItem(`noonee_group_member_${code}`) : null;
       const res = await fetch(`/api/group/${code}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({
+          name,
+          ...(storedMemberId ? { memberId: storedMemberId } : {}),
+        }),
       });
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.message || 'Không thể tham gia nhóm');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'Không thể tham gia nhóm');
       }
 
       // Save member id in localStorage
@@ -172,6 +205,33 @@ export default function GroupOrderLandingPage() {
 
         {/* Action Center: Tabs for Create or Join */}
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#e5e7eb] shadow-xl max-w-xl mx-auto">
+          {!isLoading && !user && (
+            <div className="mb-6 p-4 rounded-2xl bg-[#fff1f2] border border-[#fecdd3] space-y-3">
+              <div className="space-y-1">
+                <p className="text-[14px] font-bold text-[#181d26]">
+                  Đăng nhập tài khoản để tạo hoặc tham gia đơn nhóm
+                </p>
+                <p className="text-[12px] text-[#555a64]">
+                  Đơn nhóm yêu cầu tài khoản NooNee để tích lũy hạng thành viên và bảo vệ phòng đặt món của bạn.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                <Link
+                  href="/login?redirect=/group"
+                  className="px-4 py-2 bg-[#A30029] hover:bg-[#850021] text-white text-[13px] font-semibold rounded-[6px] transition"
+                >
+                  Đăng nhập
+                </Link>
+                <Link
+                  href="/login?mode=register&redirect=/group"
+                  className="px-4 py-2 bg-white border border-[#dddddd] hover:bg-[#f8fafc] text-[#181d26] text-[13px] font-semibold rounded-[6px] transition"
+                >
+                  Đăng ký tài khoản mới
+                </Link>
+              </div>
+            </div>
+          )}
+
           {/* Tab Switcher */}
           <div className="grid grid-cols-2 p-1.5 bg-[#f3f4f6] rounded-2xl mb-6">
             <button
@@ -229,6 +289,30 @@ export default function GroupOrderLandingPage() {
                 />
                 <p className="text-[12px] text-[#717680] mt-1.5">
                   Tên này sẽ hiển thị để mọi người nhận biết trưởng nhóm và người đứng ra thanh toán.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[13px] font-medium text-[#41454d] mb-1.5 flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[#A30029]" />
+                  <span>Cơ sở phục vụ đơn nhóm</span>
+                </label>
+                <select
+                  value={selectedBranchId}
+                  onChange={(e) => {
+                    hasChosenBranchRef.current = true;
+                    setSelectedBranchId(Number(e.target.value));
+                  }}
+                  className="w-full px-4 py-3 rounded-xl border border-[#dddddd] text-[14px] bg-white text-[#181d26] focus:outline-none focus:border-[#A30029] transition cursor-pointer"
+                >
+                  {BRANCHES.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.name} ({branch.address})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[12px] text-[#717680] mt-1.5">
+                  Tất cả thành viên trong nhóm sẽ chọn món từ thực đơn của cơ sở này.
                 </p>
               </div>
 

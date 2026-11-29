@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { updateGroupMemberItem, getProducts } from '@/lib/db';
+import { getGroupOrderByCode, updateGroupMemberItem, getProducts, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { computeDineInLinePrice } from '@/lib/orderRules';
 import { sanitizeText } from '@/lib/security';
+import { normalizeBranchId } from '@/lib/cartUtils';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,8 +30,6 @@ export async function POST(
       );
     }
 
-    const body = await request.json();
-    const { memberId, action, item, requesterMemberId } = body;
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -40,9 +39,21 @@ export async function POST(
       }
       throw authErr;
     }
-    const { getGroupOrderByCode } = await import('@/lib/db');
+
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+    }
+    const { memberId, action, item, requesterMemberId } = body || {};
+
     const group = await getGroupOrderByCode(code);
-    const requester = group?.members.find((m) => m.userId === authUser.id);
+    if (!group) {
+      return NextResponse.json({ success: false, message: 'Không tìm thấy nhóm đặt đơn này' }, { status: 404 });
+    }
+
+    const requester = group.members.find((m) => m.userId === authUser.id);
     if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) {
       return NextResponse.json({ success: false, message: 'Không có quyền sửa đơn nhóm' }, { status: 403 });
     }
@@ -61,10 +72,15 @@ export async function POST(
       );
     }
 
-    // Validate genuine price and availability if adding item (Test Case 2.1)
-    if (action === 'add' && item?.productId) {
+    const itemPayload: any = item && typeof item === 'object' ? { ...item } : {};
+
+    // Validate genuine price, availability, and room branch consistency
+    if (action === 'add') {
+      if (!itemPayload.productId) {
+        return NextResponse.json({ success: false, message: 'Thiếu thông tin món ăn' }, { status: 400 });
+      }
       const dbProducts = await getProducts();
-      const genuineProd = dbProducts.find((p) => p.id === Number(item.productId));
+      const genuineProd = dbProducts.find((p) => p.id === Number(itemPayload.productId));
       if (!genuineProd) {
         return NextResponse.json(
           { success: false, message: 'Món ăn không tồn tại trong hệ thống' },
@@ -79,23 +95,36 @@ export async function POST(
         );
       }
 
-      const { unitPrice, matchedToppings } = computeDineInLinePrice(genuineProd, item.toppings);
-      item.price = unitPrice;
-      item.toppings = matchedToppings;
-      item.productName = genuineProd.name;
-      item.quantity = Math.max(1, Math.min(99, Math.floor(Number(item.quantity || 1))));
-      if (item.note) item.note = sanitizeText(String(item.note), 150);
+      const groupBranchId = normalizeBranchId(group.branchId);
+      if (
+        genuineProd.branchId !== null &&
+        genuineProd.branchId !== undefined &&
+        Number(genuineProd.branchId) !== groupBranchId
+      ) {
+        return NextResponse.json(
+          { success: false, message: `Món "${genuineProd.name}" không phục vụ tại cơ sở của phòng nhóm này.` },
+          { status: 400 }
+        );
+      }
+
+      const { unitPrice, matchedToppings } = computeDineInLinePrice(genuineProd, itemPayload.toppings);
+      itemPayload.price = unitPrice;
+      itemPayload.toppings = matchedToppings;
+      itemPayload.productName = genuineProd.name;
+      itemPayload.quantity = Math.max(1, Math.min(99, Math.floor(Number(itemPayload.quantity || 1))));
+      itemPayload.note = itemPayload.note ? sanitizeText(String(itemPayload.note), 150) : '';
     }
-    if (action === 'update_qty' && item?.quantity !== undefined) {
-      const q = Math.floor(Number(item.quantity));
-      item.quantity = q <= 0 ? 0 : Math.min(99, q);
+    if (action === 'update_qty' && itemPayload.quantity !== undefined) {
+      const q = Math.floor(Number(itemPayload.quantity));
+      itemPayload.quantity = q <= 0 ? 0 : Math.min(99, q);
     }
 
-    const result = await updateGroupMemberItem(code, memberId, action, item || {}, requester.id);
+    const result = await updateGroupMemberItem(code, String(memberId), action, itemPayload, requester.id);
     if (!result.success) {
+      const status = result.notFound ? 404 : result.status || 400;
       return NextResponse.json(
         { success: false, message: result.message },
-        { status: 400 }
+        { status }
       );
     }
 
@@ -105,6 +134,12 @@ export async function POST(
     });
   } catch (error: any) {
     console.error('Error updating group member items:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi cập nhật món' },
       { status: 500 }

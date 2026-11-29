@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { lockGroupOrder, unlockGroupOrder } from '@/lib/db';
+import { getGroupOrderByCode, lockGroupOrder, unlockGroupOrder, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -26,19 +26,38 @@ export async function POST(
       }
       throw authErr;
     }
-    const { getGroupOrderByCode } = await import('@/lib/db');
+
     const group = await getGroupOrderByCode(code);
-    if (!group || group.hostUserId !== authUser.id) return NextResponse.json({ success: false, message: 'Chỉ trưởng nhóm có quyền này' }, { status: 403 });
-    const body = await request.json();
-    const action = body.action || 'lock';
+    if (!group) {
+      return NextResponse.json(
+        { success: false, message: 'Không tìm thấy nhóm đặt đơn này' },
+        { status: 404 }
+      );
+    }
+    if (group.hostUserId !== authUser.id) {
+      return NextResponse.json({ success: false, message: 'Chỉ trưởng nhóm có quyền này' }, { status: 403 });
+    }
+
+    let body: any = {};
+    const rawBody = await request.text();
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+      }
+    }
+
+    const action = body?.action || 'lock';
     const requesterMemberId = group.members.find(m => m.userId === authUser.id && m.isHost)?.id;
 
     if (action === 'unlock') {
       const res = await unlockGroupOrder(code, requesterMemberId, authUser.id);
       if (!res.success) {
+        const status = res.notFound ? 404 : res.status || 400;
         return NextResponse.json(
           { success: false, message: res.message },
-          { status: 403 }
+          { status }
         );
       }
       return NextResponse.json({
@@ -50,9 +69,10 @@ export async function POST(
 
     const res = await lockGroupOrder(code, requesterMemberId, authUser.id);
     if (!res.success) {
+      const status = res.notFound ? 404 : res.status || 400;
       return NextResponse.json(
         { success: false, message: res.message },
-        { status: 403 }
+        { status }
       );
     }
 
@@ -63,6 +83,12 @@ export async function POST(
     });
   } catch (error: any) {
     console.error('Error locking group order:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi chốt đơn nhóm' },
       { status: 500 }

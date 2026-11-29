@@ -15,6 +15,7 @@ export interface GoongPrediction {
 export interface DistanceCalculationResult {
   storeAddress: string;
   customerAddress: string;
+  placeId?: string | null;
   distanceKm: number;
   distanceText: string;
   durationMinutes: number;
@@ -84,16 +85,18 @@ export async function searchGoongPlaces(input: string): Promise<GoongPrediction[
         query
       )}&location=${DEFAULT_STORE.lat},${DEFAULT_STORE.lng}&limit=7`;
 
-      const res = await fetch(url, { next: { revalidate: 60 } });
-      const data = await res.json();
+      const res = await fetch(url, { next: { revalidate: 60 }, signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const data = await res.json();
 
-      if (data.status === 'OK' && Array.isArray(data.predictions)) {
-        return data.predictions.map((p: any) => ({
-          place_id: p.place_id,
-          description: p.description,
-          main_text: p.structured_formatting?.main_text || p.description,
-          secondary_text: p.structured_formatting?.secondary_text || '',
-        }));
+        if (data.status === 'OK' && Array.isArray(data.predictions)) {
+          return data.predictions.map((p: any) => ({
+            place_id: p.place_id,
+            description: p.description,
+            main_text: p.structured_formatting?.main_text || p.description,
+            secondary_text: p.structured_formatting?.secondary_text || '',
+          }));
+        }
       }
     } catch (err) {
       console.warn('Goong AutoComplete API error, using intelligent fallback:', err);
@@ -150,15 +153,17 @@ export async function getGoongPlaceDetail(
   if (apiKey) {
     try {
       const url = `https://rsapi.goong.io/Place/Detail?place_id=${encodeURIComponent(placeId)}&api_key=${apiKey}`;
-      const res = await fetch(url);
-      const data = await res.json();
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const data = await res.json();
 
-      if (data.status === 'OK' && data.result?.geometry?.location) {
-        return {
-          lat: data.result.geometry.location.lat,
-          lng: data.result.geometry.location.lng,
-          formattedAddress: data.result.formatted_address || data.result.name,
-        };
+        if (data.status === 'OK' && data.result?.geometry?.location) {
+          return {
+            lat: data.result.geometry.location.lat,
+            lng: data.result.geometry.location.lng,
+            formattedAddress: data.result.formatted_address || data.result.name,
+          };
+        }
       }
     } catch (err) {
       console.warn('Goong Place Detail error:', err);
@@ -172,7 +177,7 @@ export async function getGoongPlaceDetail(
  * Calculate distance, delivery time, and shipping fee from the active branch to destination
  */
 export async function calculateDistanceFromStore(params: {
-  placeId?: string;
+  placeId?: string | null;
   address?: string;
   lat?: number;
   lng?: number;
@@ -203,11 +208,13 @@ export async function calculateDistanceFromStore(params: {
       const geoUrl = `https://rsapi.goong.io/Geocode?address=${encodeURIComponent(
         destAddress
       )}&api_key=${apiKey}`;
-      const geoRes = await fetch(geoUrl);
-      const geoData = await geoRes.json();
-      if (geoData.status === 'OK' && geoData.results?.[0]?.geometry?.location) {
-        destLat = geoData.results[0].geometry.location.lat;
-        destLng = geoData.results[0].geometry.location.lng;
+      const geoRes = await fetch(geoUrl, { signal: AbortSignal.timeout(5000) });
+      if (geoRes.ok) {
+        const geoData = await geoRes.json();
+        if (geoData.status === 'OK' && geoData.results?.[0]?.geometry?.location) {
+          destLat = geoData.results[0].geometry.location.lat;
+          destLng = geoData.results[0].geometry.location.lng;
+        }
       }
     } catch (e) {}
   }
@@ -263,6 +270,7 @@ export async function calculateDistanceFromStore(params: {
     return {
       storeAddress,
       customerAddress: destAddress || `${distanceKm} km từ ${selectedBranch.shortName}`,
+      placeId: params.placeId ?? null,
       distanceKm,
       distanceText: `${distanceKm} km`,
       durationMinutes,
@@ -282,14 +290,16 @@ export async function calculateDistanceFromStore(params: {
   if (apiKey && destLat && destLng) {
     try {
       const dmUrl = `https://rsapi.goong.io/DistanceMatrix?origins=${branchCoords.lat},${branchCoords.lng}&destinations=${destLat},${destLng}&vehicle=bike&api_key=${apiKey}`;
-      const res = await fetch(dmUrl);
-      const data = await res.json();
+      const res = await fetch(dmUrl, { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
+        const data = await res.json();
 
-      if (data.rows?.[0]?.elements?.[0]?.status === 'OK') {
-        const elem = data.rows[0].elements[0];
-        const distanceKm = Math.round(((elem.distance?.value || 3000) / 1000) * 10) / 10;
-        const durationMinutes = Math.max(5, Math.round((elem.duration?.value || 720) / 60));
-        return buildResult(distanceKm, durationMinutes, false);
+        if (data.rows?.[0]?.elements?.[0]?.status === 'OK') {
+          const elem = data.rows[0].elements[0];
+          const distanceKm = Math.round(((elem.distance?.value || 3000) / 1000) * 10) / 10;
+          const durationMinutes = Math.max(5, Math.round((elem.duration?.value || 720) / 60));
+          return buildResult(distanceKm, durationMinutes, false);
+        }
       }
     } catch (err) {
       console.warn('Goong Distance Matrix API error, calculating via coordinates:', err);

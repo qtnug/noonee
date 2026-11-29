@@ -7,19 +7,24 @@ import {
   hasUserUsedCoupon,
   getUserSpendingStats,
   getGroupOrderByCode,
-  completeGroupOrder,
   getCouponByCode,
+  getUserWalletBalance,
+  OrderConflictError,
+  OrderValidationError,
   isDatabaseError,
 } from '@/lib/db';
 import { formatVND, generateOrderCode, maskPhoneNumber } from '@/lib/utils';
 import { normalizeBranchId } from '@/lib/cartUtils';
+import { getBranchById } from '@/lib/branches';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { validateCoupon } from '@/lib/coupons';
 import { getMembershipTier } from '@/lib/membership';
 import { calculateGroupDiscount } from '@/lib/groupOrder';
-import { computeDineInLinePrice } from '@/lib/orderRules';
+import { calculateOrderPricing, computeDineInLinePrice } from '@/lib/orderRules';
 import { sanitizeText } from '@/lib/security';
+import { calculateDistanceFromStore } from '@/lib/goong';
+import type { Coupon } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,19 +44,21 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status') || undefined;
     const search = searchParams.get('search') || undefined;
     const branchParam = searchParams.get('branchId') || searchParams.get('branch');
-    let branchId = branchParam && branchParam !== 'all' ? parseInt(branchParam) : undefined;
+    let branchId = branchParam && branchParam !== 'all' ? parseInt(branchParam, 10) : undefined;
     const userIdParam = searchParams.get('userId');
     const orderTypeParam = searchParams.get('orderType');
     const orderType = orderTypeParam === 'online' || orderTypeParam === 'dinein' ? orderTypeParam : undefined;
     const includeItems = searchParams.get('includeItems') === '1';
-    const page = searchParams.get('page') ? parseInt(searchParams.get('page')!) : undefined;
-    const limit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!) : undefined;
+    const rawPage = searchParams.get('page') ? parseInt(searchParams.get('page')!, 10) : NaN;
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : undefined;
+    const rawLimit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!, 10) : NaN;
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, rawLimit) : undefined;
 
     let targetUserId: number | undefined;
-    const isPersonalLookup = userIdParam && parseInt(userIdParam) === liveUser.id;
+    const isPersonalLookup = userIdParam && parseInt(userIdParam, 10) === liveUser.id;
 
     if (liveUser.role === 'admin') {
-      targetUserId = userIdParam ? parseInt(userIdParam) : undefined;
+      targetUserId = userIdParam ? parseInt(userIdParam, 10) : undefined;
     } else if ((liveUser.role === 'manager' || liveUser.role === 'staff') && !isPersonalLookup) {
       targetUserId = undefined;
       branchId = liveUser.branchId || 1;
@@ -104,8 +111,28 @@ export async function POST(request: NextRequest) {
       throw authErr;
     }
 
-    const body = await request.json();
-    const { customerName, customerPhone, deliveryAddress, notes, items, paymentMethod, couponCode, freeshipCouponCode, useWallet, groupCode, hp_bot_trap, branchId, branchName } = body;
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+    }
+
+    const {
+      customerName,
+      customerPhone,
+      deliveryAddress,
+      notes,
+      items,
+      paymentMethod,
+      couponCode,
+      freeshipCouponCode,
+      useWallet,
+      groupCode,
+      hp_bot_trap,
+      branchId,
+      placeId,
+    } = body || {};
 
     // Anti-bot honeypot check (STT 1)
     if (hp_bot_trap) {
@@ -114,6 +141,18 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const rawPaymentMethod =
+      paymentMethod !== undefined && paymentMethod !== null && paymentMethod !== ''
+        ? String(paymentMethod).trim()
+        : 'Sepay';
+    if (!['Sepay', 'COD', 'Wallet'].includes(rawPaymentMethod)) {
+      return NextResponse.json(
+        { success: false, message: 'Phương thức thanh toán không hợp lệ (chỉ hỗ trợ Sepay, COD, Wallet)' },
+        { status: 400 }
+      );
+    }
+    const requestedPaymentMethod = rawPaymentMethod as 'Sepay' | 'COD' | 'Wallet';
 
     // Use authenticated live user ID directly
     const userId = authUser.id;
@@ -125,21 +164,45 @@ export async function POST(request: NextRequest) {
     let groupDiscountAmount = 0;
     let validatedGroupCode: string | null = null;
     let verifiedGroupMemberCount = 0;
+    let groupBranchId: number | null = null;
     let sourceItems: any[] = Array.isArray(items) ? items : [];
 
     if (groupCode) {
       const group = await getGroupOrderByCode(String(groupCode).trim());
       if (!group) {
-        return NextResponse.json({ success: false, message: 'Nhóm đặt món không tồn tại trong hệ thống.' }, { status: 400 });
+        return NextResponse.json({ success: false, message: 'Nhóm đặt món không tồn tại trong hệ thống.' }, { status: 404 });
+      }
+      if (group.status === 'active') {
+        return NextResponse.json(
+          { success: false, message: 'Trưởng nhóm cần chốt món (khóa phòng) trước khi thanh toán.' },
+          { status: 400 }
+        );
+      }
+      if (group.status === 'completed') {
+        return NextResponse.json(
+          { success: false, message: 'Đơn nhóm này đã được hoàn tất thanh toán trước đó!' },
+          { status: 409 }
+        );
       }
       if (group.status !== 'locked') {
-        return NextResponse.json({ success: false, message: 'Đơn nhóm này đã được hoàn tất thanh toán trước đó!' }, { status: 400 });
+        return NextResponse.json(
+          { success: false, message: 'Đơn nhóm này hiện không ở trạng thái sẵn sàng thanh toán.' },
+          { status: 400 }
+        );
       }
       if (group.hostUserId !== userId) {
         return NextResponse.json({ success: false, message: 'Chỉ trưởng nhóm mới có quyền tiến hành thanh toán đơn nhóm này.' }, { status: 403 });
       }
       if ((group.members?.length || 0) < 2) {
         return NextResponse.json({ success: false, message: 'Đơn nhóm cần tối thiểu 2 người để đặt hàng.' }, { status: 400 });
+      }
+
+      groupBranchId = normalizeBranchId(group.branchId);
+      if (branchId !== undefined && branchId !== null && branchId !== '' && normalizeBranchId(branchId) !== groupBranchId) {
+        return NextResponse.json(
+          { success: false, message: 'Cơ sở giao hàng không khớp với cơ sở của phòng nhóm.' },
+          { status: 400 }
+        );
       }
 
       validatedGroupCode = group.code;
@@ -187,8 +250,11 @@ export async function POST(request: NextRequest) {
     }
 
     // SERVER-SIDE PRICE & BRANCH VALIDATION (C8, H17)
-    // Fetch products from database to ensure genuine prices and branch availability
-    const targetBranchId = normalizeBranchId(branchId);
+    const targetBranchId = groupBranchId ?? normalizeBranchId(branchId);
+    const chosenBranch = getBranchById(targetBranchId);
+    const chosenBranchId = chosenBranch.id;
+    const chosenBranchName = chosenBranch.name;
+
     const dbProducts = await getProducts();
     const validatedItems: {
       productId: number;
@@ -204,7 +270,7 @@ export async function POST(request: NextRequest) {
 
     for (const it of sourceItems) {
       const pId = Number(it.productId);
-      const qty = parseInt(it.quantity);
+      const qty = parseInt(it.quantity, 10);
 
       if (!pId || isNaN(pId) || !qty || isNaN(qty) || qty <= 0 || qty > 99) {
         return NextResponse.json(
@@ -231,13 +297,12 @@ export async function POST(request: NextRequest) {
       if (
         dbProduct.branchId !== null &&
         dbProduct.branchId !== undefined &&
-        Number(dbProduct.branchId) !== targetBranchId
+        Number(dbProduct.branchId) !== chosenBranchId
       ) {
-        const targetLabel = targetBranchId === 2 ? 'Cơ sở 2 (269 Cầu Giấy)' : 'Cơ sở 1 (120 Yên Lãng)';
         return NextResponse.json(
           {
             success: false,
-            message: `Món "${dbProduct.name}" không phục vụ tại ${targetLabel}. Vui lòng xóa món này khỏi giỏ hàng hoặc chuyển đúng cơ sở.`,
+            message: `Món "${dbProduct.name}" không phục vụ tại ${chosenBranch.name}. Vui lòng xóa món này khỏi giỏ hàng hoặc chuyển đúng cơ sở.`,
           },
           { status: 400 }
         );
@@ -273,117 +338,179 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Validate Food Discount & Freeship Coupons (fetch user promo stats once)
-    let discountAmount = 0;
-    let validCouponCode: string | null = null;
-    let validFreeshipCode: string | null = null;
-    let freeshipDiscount = 0;
-    let isFullFreeship = false;
+    // Always fetch authenticated user spending stats for membership shipping discount parity
+    let spendingStats = { totalSpent: 0, orderCount: 0, completedCount: 0 };
+    let isFirstPaid = false;
+    let dbCoupon: Coupon | null = null;
+    let dbFreeship: Coupon | null = null;
+    let currentWallet = 0;
 
-    if (couponCode || freeshipCouponCode) {
-      let isFirstPaid = false;
-      let spendingStats = { totalSpent: 0, orderCount: 0 };
-      let dbCoupon = null;
-      let dbFreeship = null;
-
-      try {
-        [isFirstPaid, spendingStats, dbCoupon, dbFreeship] = await Promise.all([
-          hasUserPaidFirstVietqr(userId),
-          getUserSpendingStats(userId),
-          couponCode ? getCouponByCode(couponCode) : Promise.resolve(null),
-          freeshipCouponCode ? getCouponByCode(freeshipCouponCode) : Promise.resolve(null),
-        ]);
-      } catch (err: any) {
-        console.error('Error fetching coupon or user stats for order creation:', err);
-        return NextResponse.json(
-          {
-            success: false,
-            message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn khi kiểm tra mã ưu đãi. Vui lòng thử lại sau.',
-          },
-          { status: isDatabaseError(err) ? 503 : 500 }
-        );
-      }
-
-      const userTier = getMembershipTier(spendingStats.totalSpent).tier;
-      const isNewUser = !isFirstPaid;
-
-      if (couponCode) {
-        const validation = validateCoupon(couponCode, subtotal, paymentMethod || 'Sepay', isNewUser, userTier, validatedCouponItems, dbCoupon ? [dbCoupon] : []);
-        if (!validation.valid) {
-          return NextResponse.json(
-            { success: false, message: `Mã giảm giá "${couponCode}" không hợp lệ: ${validation.message || 'Không đủ điều kiện'}` },
-            { status: 400 }
-          );
-        }
-        if (validation.coupon?.isOneTimeUse && (await hasUserUsedCoupon(userId, validation.coupon.code))) {
-          return NextResponse.json(
-            { success: false, message: `Mã "${validation.coupon.code}" chỉ được sử dụng 1 lần cho mỗi tài khoản` },
-            { status: 400 }
-          );
-        }
-        discountAmount = validation.discountAmount;
-        validCouponCode = validation.coupon ? validation.coupon.code : String(couponCode).toUpperCase();
-      }
-
-      if (freeshipCouponCode) {
-        const freeshipValidation = validateCoupon(freeshipCouponCode, subtotal, paymentMethod || 'Sepay', isNewUser, userTier, validatedCouponItems, dbFreeship ? [dbFreeship] : []);
-        if (!freeshipValidation.valid || freeshipValidation.coupon?.couponType !== 'freeship') {
-          return NextResponse.json(
-            { success: false, message: `Mã freeship "${freeshipCouponCode}" không hợp lệ: ${freeshipValidation.message || 'Không đủ điều kiện'}` },
-            { status: 400 }
-          );
-        }
-        if (freeshipValidation.coupon?.isOneTimeUse && (await hasUserUsedCoupon(userId, freeshipValidation.coupon.code))) {
-          return NextResponse.json(
-            { success: false, message: `Mã "${freeshipValidation.coupon.code}" chỉ được sử dụng 1 lần cho mỗi tài khoản` },
-            { status: 400 }
-          );
-        }
-        validFreeshipCode = freeshipValidation.coupon.code;
-        freeshipDiscount = freeshipValidation.discountAmount;
-        isFullFreeship = validFreeshipCode === 'FREESHIP' || freeshipValidation.coupon.discountValue <= 0;
-      }
+    try {
+      const [statsRes, firstPaidRes, foodCouponRes, freeshipCouponRes, walletRes] = await Promise.all([
+        getUserSpendingStats(userId),
+        couponCode || freeshipCouponCode ? hasUserPaidFirstVietqr(userId) : Promise.resolve(false),
+        couponCode ? getCouponByCode(String(couponCode)) : Promise.resolve(null),
+        freeshipCouponCode ? getCouponByCode(String(freeshipCouponCode)) : Promise.resolve(null),
+        useWallet ? getUserWalletBalance(userId) : Promise.resolve(0),
+      ]);
+      spendingStats = statsRes;
+      isFirstPaid = firstPaidRes;
+      dbCoupon = foodCouponRes;
+      dbFreeship = freeshipCouponRes;
+      currentWallet = walletRes;
+    } catch (err: any) {
+      console.error('Error fetching user stats or coupons for order creation:', err);
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn khi kiểm tra ưu đãi. Vui lòng thử lại sau.',
+        },
+        { status: isDatabaseError(err) ? 503 : 500 }
+      );
     }
 
-    // Apply verified group discount (giảm trực tiếp không cần voucher: 3 người -> 2%, 5 người -> 5%, 10 người -> 10%)
+    const tierInfo = getMembershipTier(spendingStats.totalSpent);
+    const userTier = tierInfo.tier;
+    const isNewUser = !isFirstPaid;
+
+    let foodCouponDiscount = 0;
+    let validCouponCode: string | null = null;
+    let validFreeshipCode: string | null = null;
+    let freeshipCouponInput: { code: string; discountValue?: number; discountAmount?: number } | null = null;
+
+    if (couponCode) {
+      const validation = validateCoupon(
+        couponCode,
+        subtotal,
+        requestedPaymentMethod,
+        isNewUser,
+        userTier,
+        validatedCouponItems,
+        dbCoupon ? [dbCoupon] : []
+      );
+      if (!validation.valid) {
+        return NextResponse.json(
+          { success: false, message: `Mã giảm giá "${couponCode}" không hợp lệ: ${validation.message || 'Không đủ điều kiện'}` },
+          { status: 400 }
+        );
+      }
+      if (validation.coupon?.isOneTimeUse && (await hasUserUsedCoupon(userId, validation.coupon.code))) {
+        return NextResponse.json(
+          { success: false, message: `Mã "${validation.coupon.code}" chỉ được sử dụng 1 lần cho mỗi tài khoản` },
+          { status: 409 }
+        );
+      }
+      foodCouponDiscount = validation.discountAmount;
+      validCouponCode = validation.coupon ? validation.coupon.code : String(couponCode).toUpperCase();
+    }
+
+    if (freeshipCouponCode) {
+      const freeshipValidation = validateCoupon(
+        freeshipCouponCode,
+        subtotal,
+        requestedPaymentMethod,
+        isNewUser,
+        userTier,
+        validatedCouponItems,
+        dbFreeship ? [dbFreeship] : []
+      );
+      if (!freeshipValidation.valid || freeshipValidation.coupon?.couponType !== 'freeship') {
+        return NextResponse.json(
+          { success: false, message: `Mã freeship "${freeshipCouponCode}" không hợp lệ: ${freeshipValidation.message || 'Không đủ điều kiện'}` },
+          { status: 400 }
+        );
+      }
+      if (freeshipValidation.coupon?.isOneTimeUse && (await hasUserUsedCoupon(userId, freeshipValidation.coupon.code))) {
+        return NextResponse.json(
+          { success: false, message: `Mã "${freeshipValidation.coupon.code}" chỉ được sử dụng 1 lần cho mỗi tài khoản` },
+          { status: 409 }
+        );
+      }
+      validFreeshipCode = freeshipValidation.coupon.code;
+      freeshipCouponInput = {
+        code: freeshipValidation.coupon.code,
+        discountValue: freeshipValidation.coupon.discountValue,
+        discountAmount: freeshipValidation.discountAmount,
+      };
+    }
+
     if (validatedGroupCode) {
       const groupDisc = calculateGroupDiscount(verifiedGroupMemberCount);
       if (groupDisc.percentage > 0) {
         groupDiscountAmount = Math.round(subtotal * (groupDisc.percentage / 100));
-        discountAmount += groupDiscountAmount;
       }
     }
 
-    const chosenBranchId = targetBranchId;
-    const chosenBranchName = branchName || (chosenBranchId === 2 ? 'NooNee - Cơ sở 269 Cầu Giấy' : 'NooNee - Cơ sở 120 Yên Lãng');
-
-    const { calculateDistanceFromStore } = await import('@/lib/goong');
     const distanceResult = await calculateDistanceFromStore({
+      placeId: typeof placeId === 'string' && placeId.trim() ? placeId.trim() : undefined,
       address: cleanDeliveryAddress,
       branchId: chosenBranchId,
     });
-    if (process.env.NODE_ENV === 'production' && distanceResult.isSimulated) {
-      return NextResponse.json({ success: false, message: 'Chưa xác minh được phí giao hàng. Vui lòng thử lại.' }, { status: 503 });
+    if (distanceResult.isSimulated) {
+      console.warn('[POST /api/orders] Using coordinate fallback for shipping calculation:', cleanDeliveryAddress);
     }
-    if (distanceResult.isOutOfRange) return NextResponse.json({ success: false, message: 'Địa chỉ ngoài phạm vi giao hàng' }, { status: 400 });
-    const shippingFee = distanceResult.shippingFee;
-    const effectiveShippingDiscount = isFullFreeship ? shippingFee : Math.min(shippingFee, freeshipDiscount);
-    const finalShippingFee = Math.max(0, shippingFee - effectiveShippingDiscount);
-    const effectiveFoodDiscount = discountAmount; // includes food coupon + group discount
-    const totalBeforeWallet = Math.max(0, subtotal - effectiveFoodDiscount + finalShippingFee);
+    if (distanceResult.isOutOfRange) {
+      return NextResponse.json({ success: false, message: 'Địa chỉ ngoài phạm vi giao hàng' }, { status: 400 });
+    }
 
-    // Handle Virtual Wallet Balance Deduction
-    let walletAmountUsed = 0;
-    if (useWallet && userId) {
-      const { getUserWalletBalance } = await import('@/lib/db');
-      const currentWallet = await getUserWalletBalance(userId);
-      if (currentWallet > 0) {
-        walletAmountUsed = Math.min(currentWallet, totalBeforeWallet);
+    const pricing = calculateOrderPricing({
+      subtotal,
+      baseShippingFee: distanceResult.shippingFee,
+      memberShippingDiscount: tierInfo.shippingDiscount,
+      foodCouponDiscount,
+      groupDiscountAmount,
+      freeshipCoupon: freeshipCouponInput,
+      walletBalance: currentWallet,
+      useWallet: Boolean(useWallet),
+    });
+
+    if (requestedPaymentMethod === 'Wallet' && !(Boolean(useWallet) && pricing.isFullyPaidByWallet)) {
+      return NextResponse.json(
+        { success: false, message: 'Số dư ví không đủ hoặc chưa chọn sử dụng ví để thanh toán toàn bộ bằng Ví NooNee' },
+        { status: 400 }
+      );
+    }
+
+    const effectivePaymentMethodForCoupon =
+      Boolean(useWallet) && pricing.isFullyPaidByWallet ? 'Wallet' : requestedPaymentMethod;
+
+    if (effectivePaymentMethodForCoupon !== requestedPaymentMethod) {
+      if (validCouponCode && dbCoupon) {
+        const recheck = validateCoupon(
+          validCouponCode,
+          subtotal,
+          effectivePaymentMethodForCoupon,
+          isNewUser,
+          userTier,
+          validatedCouponItems,
+          [dbCoupon]
+        );
+        if (!recheck.valid) {
+          return NextResponse.json(
+            { success: false, message: `Mã giảm giá "${validCouponCode}" không hợp lệ: ${recheck.message || 'Không đủ điều kiện'}` },
+            { status: 400 }
+          );
+        }
+      }
+      if (validFreeshipCode && dbFreeship) {
+        const recheckShip = validateCoupon(
+          validFreeshipCode,
+          subtotal,
+          effectivePaymentMethodForCoupon,
+          isNewUser,
+          userTier,
+          validatedCouponItems,
+          [dbFreeship]
+        );
+        if (!recheckShip.valid) {
+          return NextResponse.json(
+            { success: false, message: `Mã freeship "${validFreeshipCode}" không hợp lệ: ${recheckShip.message || 'Không đủ điều kiện'}` },
+            { status: 400 }
+          );
+        }
       }
     }
 
-    const finalAmountToPay = Math.max(0, totalBeforeWallet - walletAmountUsed);
-    const isFullyPaidByWallet = walletAmountUsed > 0 && finalAmountToPay === 0;
     const orderCode = generateOrderCode();
 
     const order = await createOrder({
@@ -393,36 +520,39 @@ export async function POST(request: NextRequest) {
       customerPhone: String(customerPhone).trim(),
       deliveryAddress: cleanDeliveryAddress,
       notes: cleanNotes,
-      totalAmount: finalAmountToPay,
-      shippingFee: finalShippingFee,
-      discountAmount: effectiveFoodDiscount,
+      totalAmount: pricing.finalTotal,
+      shippingFee: pricing.finalShippingFee,
+      discountAmount: pricing.totalFoodDiscount,
       couponCode: validCouponCode,
       freeshipCouponCode: validFreeshipCode,
       groupCode: validatedGroupCode,
-      paymentMethod: isFullyPaidByWallet ? 'Wallet' : (paymentMethod || 'Sepay'),
-      paymentStatus: isFullyPaidByWallet ? 'Paid' : 'Unpaid',
-      walletAmountUsed,
+      paymentMethod: pricing.isFullyPaidByWallet ? 'Wallet' : requestedPaymentMethod,
+      paymentStatus: pricing.isFullyPaidByWallet ? 'Paid' : 'Unpaid',
+      walletAmountUsed: pricing.walletDeduction,
       branchId: chosenBranchId,
       branchName: chosenBranchName,
       items: validatedItems,
     });
-
-    if (validatedGroupCode) {
-      await completeGroupOrder(validatedGroupCode, orderCode);
-    }
 
     return NextResponse.json(
       {
         success: true,
         data: order,
         groupDiscountAmount,
-        fullyPaidByWallet: isFullyPaidByWallet,
-        walletAmountUsed,
+        memberShippingDiscount: pricing.memberShippingDiscount,
+        fullyPaidByWallet: pricing.isFullyPaidByWallet,
+        walletAmountUsed: pricing.walletDeduction,
       },
       { status: 201 }
     );
   } catch (error: any) {
     console.error('Error in POST /api/orders:', error);
+    if (error instanceof OrderConflictError) {
+      return NextResponse.json({ success: false, message: error.message }, { status: 409 });
+    }
+    if (error instanceof OrderValidationError) {
+      return NextResponse.json({ success: false, message: error.message }, { status: error.status });
+    }
     if (isDatabaseError(error)) {
       return NextResponse.json(
         { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },

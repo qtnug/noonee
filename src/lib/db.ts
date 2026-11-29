@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import { Category, Product, Order, User, UserRole, Review, SupportMessage, GroupOrder, GroupMember, GroupMemberItem, Coupon } from '@/types';
 import { calculateGroupDiscount, generateGroupCode, computeGroupOrderStats, MIN_GROUP_MEMBERS, MAX_GROUP_MEMBERS } from '@/lib/groupOrder';
 import { isOrderLocked, canUserReviewOrder, matchActiveTableByQr } from '@/lib/orderRules';
+import { getBranchById } from '@/lib/branches';
+import { normalizeBranchId } from '@/lib/cartUtils';
 import {
   buildSqlPoolConfig,
   getDatabaseConfig,
@@ -21,6 +23,24 @@ export {
   isTransientConnectionError,
 };
 
+export class OrderValidationError extends Error {
+  status: number;
+  constructor(message: string, status: number = 400) {
+    super(message);
+    this.name = 'OrderValidationError';
+    this.status = status;
+  }
+}
+
+export class OrderConflictError extends Error {
+  status: number;
+  constructor(message: string, status: number = 409) {
+    super(message);
+    this.name = 'OrderConflictError';
+    this.status = status;
+  }
+}
+
 function parseToppingsField(raw: any): any[] {
   if (!raw) return [];
   try {
@@ -38,9 +58,15 @@ declare global {
   var _sqlPoolPromise: Promise<any> | null | undefined;
   var _sqlSchemaPromise: Promise<void> | null | undefined;
   var _sqlSchemaEnsured: boolean | undefined;
+  var _sqlGroupSchemaPromise: Promise<void> | null | undefined;
+  var _sqlGroupSchemaEnsured: boolean | undefined;
   var _sqlCartTablesPromise: Promise<void> | null | undefined;
   var _sqlDineInSchemaPromise: Promise<void> | null | undefined;
   var _sqlDineInSchemaEnsured: boolean | undefined;
+}
+
+function mustUseDatabase(): boolean {
+  return isDatabaseConfigured() || process.env.NODE_ENV === 'production';
 }
 
 async function ensureSchemaColumns(pool: any) {
@@ -128,6 +154,7 @@ async function ensureSchemaColumns(pool: any) {
           code NVARCHAR(50) UNIQUE NOT NULL,
           hostName NVARCHAR(150) NOT NULL,
           hostUserId INT NULL,
+          branchId INT NOT NULL DEFAULT 1,
           status NVARCHAR(50) DEFAULT 'active',
           orderCode NVARCHAR(50) NULL,
           membersData NVARCHAR(MAX) NULL,
@@ -135,6 +162,9 @@ async function ensureSchemaColumns(pool: any) {
           updatedAt DATETIME DEFAULT GETDATE()
         );
       END;
+
+      IF COL_LENGTH('GroupOrders', 'branchId') IS NULL
+        ALTER TABLE GroupOrders ADD branchId INT NOT NULL DEFAULT 1 WITH VALUES;
 
       -- Split Cơm & Món chính into Cơm, Bún mì, Phở
       IF EXISTS (SELECT * FROM Categories WHERE name = N'Cơm & Món chính')
@@ -372,6 +402,54 @@ async function withCloudRetry<T>(
       : new DatabaseUnavailableError();
   }
   return null;
+}
+
+async function withRequiredCloudPool<T>(
+  operation: (pool: any) => Promise<T>,
+  options: { maxRetries?: number; backoffMs?: number } = {}
+): Promise<T> {
+  if (!isDatabaseConfigured()) {
+    throw new DatabaseUnavailableError();
+  }
+  return (await withCloudRetry(operation, {
+    maxRetries: options.maxRetries ?? 1,
+    backoffMs: options.backoffMs ?? 300,
+    throwIfUnavailable: true,
+  })) as T;
+}
+
+async function ensureGroupSchema(pool: any): Promise<void> {
+  if (!pool || globalThis._sqlSchemaEnsured || globalThis._sqlGroupSchemaEnsured) return;
+  if (globalThis._sqlGroupSchemaPromise) return globalThis._sqlGroupSchemaPromise;
+  globalThis._sqlGroupSchemaPromise = (async () => {
+    try {
+      await pool.request().query(`
+        IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'GroupOrders')
+        BEGIN
+          CREATE TABLE GroupOrders (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            code NVARCHAR(50) UNIQUE NOT NULL,
+            hostName NVARCHAR(150) NOT NULL,
+            hostUserId INT NULL,
+            branchId INT NOT NULL DEFAULT 1,
+            status NVARCHAR(50) DEFAULT 'active',
+            orderCode NVARCHAR(50) NULL,
+            membersData NVARCHAR(MAX) NULL,
+            createdAt DATETIME DEFAULT GETDATE(),
+            updatedAt DATETIME DEFAULT GETDATE()
+          );
+        END;
+        IF COL_LENGTH('GroupOrders', 'branchId') IS NULL
+          ALTER TABLE GroupOrders ADD branchId INT NOT NULL DEFAULT 1 WITH VALUES;
+      `);
+      globalThis._sqlGroupSchemaEnsured = true;
+    } catch (err: any) {
+      globalThis._sqlGroupSchemaPromise = null;
+      console.warn('Group schema check note:', err?.message || err);
+      throw err;
+    }
+  })();
+  return globalThis._sqlGroupSchemaPromise;
 }
 
 async function runInBatches<T>(
@@ -633,20 +711,8 @@ export async function getCategories(): Promise<Category[]> {
 }
 
 export async function createCategory(data: { name: string; slug: string; description?: string; icon?: string }): Promise<Category> {
-  invalidateCategoriesCache();
-  const newCat: Category = {
-    id: inMemoryCategories.length + 1,
-    name: data.name,
-    slug: data.slug,
-    description: data.description || '',
-    icon: data.icon || 'Utensils',
-    createdAt: new Date().toISOString()
-  };
-  inMemoryCategories.push(newCat);
-
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
       const req = pool.request();
       req.input('name', sql.NVarChar(100), data.name);
       req.input('slug', sql.NVarChar(100), data.slug);
@@ -657,27 +723,31 @@ export async function createCategory(data: { name: string; slug: string; descrip
         OUTPUT INSERTED.id, INSERTED.name, INSERTED.slug, INSERTED.description, INSERTED.icon, INSERTED.createdAt
         VALUES (@name, @slug, @desc, @icon)
       `);
-      if (res.recordset && res.recordset[0]) {
-        return res.recordset[0];
+      if (!res.recordset || !res.recordset[0]) {
+        throw new Error('Không thể tạo danh mục trong cơ sở dữ liệu');
       }
-    }
-  } catch (err) {
-    console.error('Error creating category in cloud:', err);
+      invalidateCategoriesCache();
+      return res.recordset[0];
+    });
   }
 
+  invalidateCategoriesCache();
+  const nextId = inMemoryCategories.reduce((m, c) => Math.max(m, c.id), 0) + 1;
+  const newCat: Category = {
+    id: nextId,
+    name: data.name,
+    slug: data.slug,
+    description: data.description || '',
+    icon: data.icon || 'Utensils',
+    createdAt: new Date().toISOString(),
+  };
+  inMemoryCategories.push(newCat);
   return newCat;
 }
 
 export async function updateCategory(id: number, data: { name?: string; slug?: string; description?: string; icon?: string }): Promise<boolean> {
-  invalidateCategoriesCache();
-  const idx = inMemoryCategories.findIndex(c => c.id === id);
-  if (idx !== -1) {
-    inMemoryCategories[idx] = { ...inMemoryCategories[idx], ...data };
-  }
-
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
       const req = pool.request();
       req.input('id', sql.Int, id);
       const setClauses: string[] = [];
@@ -699,38 +769,80 @@ export async function updateCategory(id: number, data: { name?: string; slug?: s
         setClauses.push('icon = @icon');
       }
 
-      if (setClauses.length > 0) {
-        await req.query(`UPDATE Categories SET ${setClauses.join(', ')} WHERE id = @id`);
-        return true;
+      if (setClauses.length === 0) {
+        return false;
       }
-    }
-  } catch (err) {
-    console.error('Error updating category in cloud:', err);
+
+      const res = await req.query(`UPDATE Categories SET ${setClauses.join(', ')} WHERE id = @id`);
+      const updated = (res.rowsAffected?.[0] || 0) > 0;
+      if (updated) {
+        invalidateCategoriesCache();
+        if (data.name !== undefined) invalidateProductsCache();
+        const idx = inMemoryCategories.findIndex((c) => c.id === id);
+        if (idx !== -1) {
+          inMemoryCategories[idx] = { ...inMemoryCategories[idx], ...data };
+        }
+      }
+      return updated;
+    });
   }
 
+  const idx = inMemoryCategories.findIndex((c) => c.id === id);
+  if (idx === -1) return false;
+  const hasFields =
+    data.name !== undefined ||
+    data.slug !== undefined ||
+    data.description !== undefined ||
+    data.icon !== undefined;
+  if (!hasFields) return false;
+
+  inMemoryCategories[idx] = { ...inMemoryCategories[idx], ...data };
+  invalidateCategoriesCache();
+  if (data.name !== undefined) invalidateProductsCache();
   return true;
 }
 
 export async function deleteCategory(id: number): Promise<boolean> {
-  invalidateCategoriesCache();
-  inMemoryCategories = inMemoryCategories.filter(c => c.id !== id);
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      const tx = new sql.Transaction(pool);
+      await tx.begin();
+      try {
+        const req1 = new sql.Request(tx);
+        req1.input('id', sql.Int, id);
+        await req1.query('UPDATE Products SET categoryId = NULL WHERE categoryId = @id');
 
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req1 = pool.request();
-      req1.input('id', sql.Int, id);
-      await req1.query('UPDATE Products SET categoryId = NULL WHERE categoryId = @id');
+        const req2 = new sql.Request(tx);
+        req2.input('id', sql.Int, id);
+        const delRes = await req2.query('DELETE FROM Categories WHERE id = @id');
+        const deleted = (delRes.rowsAffected?.[0] || 0) > 0;
 
-      const req2 = pool.request();
-      req2.input('id', sql.Int, id);
-      await req2.query('DELETE FROM Categories WHERE id = @id');
-      return true;
-    }
-  } catch (err) {
-    console.error('Error deleting category in cloud:', err);
+        if (!deleted) {
+          await tx.rollback();
+          return false;
+        }
+
+        await tx.commit();
+        invalidateCategoriesCache();
+        invalidateProductsCache();
+        inMemoryCategories = inMemoryCategories.filter((c) => c.id !== id);
+        return true;
+      } catch (err) {
+        try {
+          await tx.rollback();
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      }
+    });
   }
 
+  const exists = inMemoryCategories.some((c) => c.id === id);
+  if (!exists) return false;
+  inMemoryCategories = inMemoryCategories.filter((c) => c.id !== id);
+  invalidateCategoriesCache();
+  invalidateProductsCache();
   return true;
 }
 
@@ -848,8 +960,13 @@ export async function getProducts(options?: {
     result = result.filter(p => p.name.toLowerCase().includes(q) || (p.description && p.description.toLowerCase().includes(q)));
   }
 
-  const page = options?.page || 1;
-  const limit = options?.limit || 200;
+  const rawPage = options?.page;
+  const page = typeof rawPage === 'number' && Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const rawLimit = options?.limit;
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit >= 1
+      ? Math.min(200, Math.floor(rawLimit))
+      : 200;
   return result.slice((page - 1) * limit, page * limit);
 }
 
@@ -866,17 +983,8 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
 }
 
 export async function createProduct(data: Omit<Product, 'id'>): Promise<Product> {
-  invalidateProductsCache();
-  const newProduct: Product = {
-    ...data,
-    id: inMemoryProducts.length + 1,
-    createdAt: new Date().toISOString()
-  };
-  inMemoryProducts.push(newProduct);
-
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
       const req = pool.request();
       req.input('catId', sql.Int, data.categoryId);
       req.input('name', sql.NVarChar(150), data.name);
@@ -899,41 +1007,51 @@ export async function createProduct(data: Omit<Product, 'id'>): Promise<Product>
                CAST(INSERTED.rating AS FLOAT) AS rating, ISNULL(INSERTED.prepTime, 15) AS prepTime, INSERTED.toppings, INSERTED.branchId, INSERTED.createdAt
         VALUES (@catId, @name, @slug, @desc, @price, @img, @avail, @feat, @rat, @toppings, @prepTime, @branchId)
       `);
-      if (res.recordset && res.recordset[0]) {
-        return {
-          ...res.recordset[0],
-          prepTime: res.recordset[0].prepTime || 15,
-          branchId: res.recordset[0].branchId !== undefined && res.recordset[0].branchId !== null ? Number(res.recordset[0].branchId) : null,
-          toppings: data.toppings || [],
-          isAvailable: Boolean(res.recordset[0].isAvailable),
-          isFeatured: Boolean(res.recordset[0].isFeatured),
-        };
+      if (!res.recordset || !res.recordset[0]) {
+        throw new Error('Không thể tạo món ăn trong cơ sở dữ liệu');
       }
-    }
-  } catch (err) {
-    console.error('Error creating product in cloud:', err);
+      invalidateProductsCache();
+      const row = res.recordset[0];
+      return {
+        ...row,
+        prepTime: row.prepTime || 15,
+        branchId: row.branchId !== undefined && row.branchId !== null ? Number(row.branchId) : null,
+        toppings: data.toppings || [],
+        isAvailable: Boolean(row.isAvailable),
+        isFeatured: Boolean(row.isFeatured),
+      };
+    });
   }
 
+  invalidateProductsCache();
+  const nextId = inMemoryProducts.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+  const newProduct: Product = {
+    ...data,
+    id: nextId,
+    createdAt: new Date().toISOString(),
+  };
+  inMemoryProducts.push(newProduct);
   return newProduct;
 }
 
 export async function updateProduct(id: number, data: Partial<Product>): Promise<boolean> {
-  invalidateProductsCache();
-  const idx = inMemoryProducts.findIndex(p => p.id === id);
-  if (idx !== -1) {
-    inMemoryProducts[idx] = { ...inMemoryProducts[idx], ...data };
-  }
-
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
       const req = pool.request();
       req.input('id', sql.Int, id);
       const setClauses: string[] = [];
 
+      if (data.categoryId !== undefined) {
+        req.input('catId', sql.Int, Number(data.categoryId));
+        setClauses.push('categoryId = @catId');
+      }
       if (data.name !== undefined) {
         req.input('name', sql.NVarChar(150), data.name);
         setClauses.push('name = @name');
+      }
+      if (data.slug !== undefined) {
+        req.input('slug', sql.NVarChar(150), data.slug);
+        setClauses.push('slug = @slug');
       }
       if (data.description !== undefined) {
         req.input('desc', sql.NVarChar(sql.MAX), data.description);
@@ -969,34 +1087,63 @@ export async function updateProduct(id: number, data: Partial<Product>): Promise
         setClauses.push('toppings = @toppings');
       }
 
-      if (setClauses.length > 0) {
-        await req.query(`UPDATE Products SET ${setClauses.join(', ')} WHERE id = @id`);
-        return true;
+      if (setClauses.length === 0) {
+        return false;
       }
-    }
-  } catch (err) {
-    console.error('Error updating product in cloud:', err);
+
+      const res = await req.query(`UPDATE Products SET ${setClauses.join(', ')} WHERE id = @id`);
+      const updated = (res.rowsAffected?.[0] || 0) > 0;
+      if (updated) {
+        invalidateProductsCache();
+        const idx = inMemoryProducts.findIndex((p) => p.id === id);
+        if (idx !== -1) {
+          inMemoryProducts[idx] = { ...inMemoryProducts[idx], ...data };
+        }
+      }
+      return updated;
+    });
   }
 
+  const idx = inMemoryProducts.findIndex((p) => p.id === id);
+  if (idx === -1) return false;
+  const hasFields =
+    data.categoryId !== undefined ||
+    data.name !== undefined ||
+    data.slug !== undefined ||
+    data.description !== undefined ||
+    data.price !== undefined ||
+    data.image !== undefined ||
+    data.isAvailable !== undefined ||
+    data.isFeatured !== undefined ||
+    data.prepTime !== undefined ||
+    data.branchId !== undefined ||
+    data.toppings !== undefined;
+  if (!hasFields) return false;
+
+  inMemoryProducts[idx] = { ...inMemoryProducts[idx], ...data };
+  invalidateProductsCache();
   return true;
 }
 
 export async function deleteProduct(id: number): Promise<boolean> {
-  invalidateProductsCache();
-  inMemoryProducts = inMemoryProducts.filter(p => p.id !== id);
-
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
       const req = pool.request();
       req.input('id', sql.Int, id);
-      await req.query('DELETE FROM Products WHERE id = @id');
-      return true;
-    }
-  } catch (err) {
-    console.error('Error deleting product in cloud:', err);
+      const res = await req.query('DELETE FROM Products WHERE id = @id');
+      const deleted = (res.rowsAffected?.[0] || 0) > 0;
+      if (deleted) {
+        invalidateProductsCache();
+        inMemoryProducts = inMemoryProducts.filter((p) => p.id !== id);
+      }
+      return deleted;
+    });
   }
 
+  const exists = inMemoryProducts.some((p) => p.id === id);
+  if (!exists) return false;
+  inMemoryProducts = inMemoryProducts.filter((p) => p.id !== id);
+  invalidateProductsCache();
   return true;
 }
 
@@ -1030,8 +1177,8 @@ export async function createOrder(data: {
     note?: string | null;
   }[];
 }): Promise<Order> {
-  const chosenBranchId = data.branchId ? Number(data.branchId) : 1;
-  const chosenBranchName = data.branchName || (chosenBranchId === 2 ? 'NooNee - Cơ sở 269 Cầu Giấy' : 'NooNee - Cơ sở 120 Yên Lãng');
+  const chosenBranchId = normalizeBranchId(data.branchId);
+  const chosenBranchName = getBranchById(chosenBranchId).name;
 
   const newOrder: Order = {
     id: inMemoryOrders.length + 1,
@@ -1066,13 +1213,29 @@ export async function createOrder(data: {
     }))
   };
 
-  // 1. Insert into Cloud SQL Server
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  const uniqueCoupons = Array.from(
+    new Set(
+      [data.couponCode, data.freeshipCouponCode]
+        .filter((c): c is string => Boolean(c && c.trim()))
+        .map((c) => c.trim().toUpperCase())
+    )
+  );
+
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureDineInAndLogSchema();
+      if (data.groupCode) {
+        await ensureGroupSchema(pool);
+      }
       const transaction = new sql.Transaction(pool);
       await transaction.begin();
       try {
+        if (data.userId) {
+          const lockUserReq = new sql.Request(transaction);
+          lockUserReq.input('userId', sql.Int, data.userId);
+          await lockUserReq.query(`SELECT id FROM Users WITH (UPDLOCK, HOLDLOCK) WHERE id = @userId`);
+        }
+
         if (data.walletAmountUsed && data.walletAmountUsed > 0 && data.userId) {
           const wReq = new sql.Request(transaction);
           wReq.input('userId', sql.Int, data.userId);
@@ -1083,11 +1246,81 @@ export async function createOrder(data: {
             WHERE id = @userId AND walletBalance >= @amount
           `);
           if (!wRes.recordset || wRes.recordset.length === 0) {
-            throw new Error('Insufficient wallet balance');
+            throw new OrderConflictError('Số dư ví không đủ để hoàn tất thanh toán đơn hàng');
           }
         }
 
-        await ensureDineInAndLogSchema();
+        for (const couponCode of uniqueCoupons) {
+          const cLookup = new sql.Request(transaction);
+          cLookup.input('couponCode', sql.NVarChar(50), couponCode);
+          const cLookupRes = await cLookup.query(`
+            SELECT TOP 1 code, isOneTimeUse, forNewUserOnly, usageLimit, ISNULL(usedCount, 0) AS usedCount, isActive
+            FROM Coupons WITH (UPDLOCK, HOLDLOCK)
+            WHERE UPPER(code) = UPPER(@couponCode)
+          `);
+          const cRow = cLookupRes.recordset?.[0];
+          if (!cRow) {
+            throw new OrderValidationError(`Mã giảm giá "${couponCode}" không tồn tại hoặc đã hết hiệu lực`);
+          }
+          if (cRow.isActive === false || cRow.isActive === 0) {
+            throw new OrderConflictError(`Mã giảm giá "${cRow.code}" đang tạm dừng áp dụng`);
+          }
+          if (cRow.usageLimit !== null && cRow.usageLimit !== undefined && Number(cRow.usedCount) >= Number(cRow.usageLimit)) {
+            throw new OrderConflictError(`Mã giảm giá "${cRow.code}" đã hết lượt sử dụng`);
+          }
+
+          if (cRow.isOneTimeUse && data.userId) {
+            const oneTimeReq = new sql.Request(transaction);
+            oneTimeReq.input('userId', sql.Int, data.userId);
+            oneTimeReq.input('code', sql.NVarChar(50), cRow.code);
+            const oneTimeRes = await oneTimeReq.query(`
+              SELECT TOP 1 1 AS used
+              FROM Orders WITH (UPDLOCK, HOLDLOCK)
+              WHERE userId = @userId
+                AND status <> 'Cancelled'
+                AND (
+                  UPPER(ISNULL(couponCode, '')) = UPPER(@code)
+                  OR UPPER(ISNULL(freeshipCouponCode, '')) = UPPER(@code)
+                )
+            `);
+            if (oneTimeRes.recordset && oneTimeRes.recordset.length > 0) {
+              throw new OrderConflictError(`Mã "${cRow.code}" chỉ được sử dụng 1 lần cho mỗi tài khoản`);
+            }
+          }
+
+          if (cRow.forNewUserOnly && data.userId) {
+            const newUserReq = new sql.Request(transaction);
+            newUserReq.input('userId', sql.Int, data.userId);
+            newUserReq.input('code', sql.NVarChar(50), cRow.code);
+            const newUserRes = await newUserReq.query(`
+              SELECT TOP 1 1 AS used
+              FROM Orders WITH (UPDLOCK, HOLDLOCK)
+              WHERE userId = @userId
+                AND status <> 'Cancelled'
+                AND (
+                  (paymentStatus = 'Paid' AND (paymentMethod = 'Sepay' OR UPPER(ISNULL(couponCode, '')) = 'VIETQR20'))
+                  OR UPPER(ISNULL(couponCode, '')) = UPPER(@code)
+                  OR UPPER(ISNULL(freeshipCouponCode, '')) = UPPER(@code)
+                )
+            `);
+            if (newUserRes.recordset && newUserRes.recordset.length > 0) {
+              throw new OrderConflictError(`Mã "${cRow.code}" chỉ áp dụng cho đơn hàng đầu tiên của khách hàng mới`);
+            }
+          }
+
+          const couponReq = new sql.Request(transaction);
+          couponReq.input('couponCode', sql.NVarChar(50), cRow.code);
+          const couponRes = await couponReq.query(`
+            UPDATE Coupons SET usedCount = ISNULL(usedCount, 0) + 1
+            WHERE UPPER(code) = UPPER(@couponCode)
+              AND (usageLimit IS NULL OR ISNULL(usedCount, 0) < usageLimit)
+              AND (isActive = 1 OR isActive IS NULL)
+          `);
+          if ((couponRes.rowsAffected?.[0] || 0) !== 1) {
+            throw new OrderConflictError(`Mã giảm giá "${cRow.code}" đã hết lượt sử dụng hoặc không khả dụng`);
+          }
+        }
+
         const req = new sql.Request(transaction);
         req.input('code', sql.NVarChar(50), data.orderCode);
         req.input('userId', sql.Int, data.userId || null);
@@ -1124,19 +1357,9 @@ export async function createOrder(data: {
             UPDATE GroupOrders SET status = 'completed', orderCode = @orderCode, updatedAt = GETDATE()
             WHERE code = @groupCode AND status = 'locked' AND orderCode IS NULL
           `);
-          if ((groupRes.rowsAffected?.[0] || 0) !== 1) throw new Error('Group order is not available for checkout');
-        }
-
-        for (const couponCode of Array.from(new Set([data.couponCode, data.freeshipCouponCode].filter((code): code is string => Boolean(code))))) {
-          const couponReq = new sql.Request(transaction);
-          couponReq.input('couponCode', sql.NVarChar(50), couponCode);
-          const couponRes = await couponReq.query(`
-            UPDATE Coupons SET usedCount = ISNULL(usedCount, 0) + 1
-            WHERE UPPER(code) = UPPER(@couponCode)
-              AND (usageLimit IS NULL OR ISNULL(usedCount, 0) < usageLimit)
-              AND (isActive = 1 OR isActive IS NULL)
-          `);
-          if ((couponRes.rowsAffected?.[0] || 0) !== 1) throw new Error('Coupon usage limit reached or coupon unavailable');
+          if ((groupRes.rowsAffected?.[0] || 0) !== 1) {
+            throw new OrderConflictError('Đơn nhóm đã được hoàn tất thanh toán hoặc chưa khóa phòng');
+          }
         }
 
         const orderId = orderRes.recordset[0]?.id;
@@ -1163,41 +1386,85 @@ export async function createOrder(data: {
         invalidateProductsCache();
         inMemoryOrders.unshift(newOrder);
 
-        // Update in-memory user wallet if needed
+        if (data.groupCode) {
+          const grp = inMemoryGroupOrders.find((g) => g.code === data.groupCode);
+          if (grp) {
+            grp.status = 'completed';
+            grp.orderCode = data.orderCode;
+            grp.updatedAt = new Date().toISOString();
+          }
+        }
+
         if (data.walletAmountUsed && data.walletAmountUsed > 0 && data.userId) {
-          const u = inMemoryUsers.find(u => u.id === data.userId);
+          const u = inMemoryUsers.find((u) => u.id === data.userId);
           if (u && (u.walletBalance || 0) >= data.walletAmountUsed) {
             u.walletBalance = (u.walletBalance || 0) - data.walletAmountUsed;
           }
         }
         return newOrder;
       } catch (err) {
-        await transaction.rollback();
+        try {
+          await transaction.rollback();
+        } catch {
+          // ignore rollback error
+        }
         console.error('Error inserting order in cloud, transaction rolled back:', err);
         throw err;
       }
-    }
-  } catch (err) {
-    console.error('Error inserting order in cloud:', err);
-    throw err;
+    });
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Database unavailable for order creation');
+
+  // Non-DB dev mode in-memory validation & mutation
+  if (data.walletAmountUsed && data.walletAmountUsed > 0 && data.userId) {
+    const u = inMemoryUsers.find((user) => user.id === data.userId);
+    if (!u || (u.walletBalance || 0) < data.walletAmountUsed) {
+      throw new OrderConflictError('Số dư ví không đủ để hoàn tất thanh toán đơn hàng');
+    }
+  }
+  for (const code of uniqueCoupons) {
+    const alreadyUsed = inMemoryOrders.some(
+      (o) =>
+        o.userId === data.userId &&
+        o.status !== 'Cancelled' &&
+        (String(o.couponCode || '').toUpperCase() === code ||
+          String(o.freeshipCouponCode || '').toUpperCase() === code)
+    );
+    if (alreadyUsed && data.userId) {
+      // Check if it was one-time or new-user in-memory; safe guard if previously used
+      if (code === 'VIETQR20') {
+        throw new OrderConflictError(`Mã "${code}" chỉ áp dụng cho đơn hàng đầu tiên của khách hàng mới`);
+      }
+    }
+  }
+  if (data.groupCode) {
+    const grp = inMemoryGroupOrders.find((g) => g.code === data.groupCode);
+    if (!grp || grp.status !== 'locked' || grp.orderCode) {
+      throw new OrderConflictError('Đơn nhóm đã được hoàn tất thanh toán hoặc chưa khóa phòng');
+    }
+    grp.status = 'completed';
+    grp.orderCode = data.orderCode;
+    grp.updatedAt = new Date().toISOString();
+  }
+  if (data.walletAmountUsed && data.walletAmountUsed > 0 && data.userId) {
+    const u = inMemoryUsers.find((user) => user.id === data.userId);
+    if (u) u.walletBalance = (u.walletBalance || 0) - data.walletAmountUsed;
+  }
   inMemoryOrders.unshift(newOrder);
   return newOrder;
 }
 
 export async function getOrderByCode(code: string): Promise<Order | null> {
   const cleanCode = code.trim().replace(/^#+/, '');
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureDineInAndLogSchema();
       const req = pool.request();
       req.input('code', sql.NVarChar(50), cleanCode);
       const res = await req.query(`
         SELECT o.id, o.orderCode, o.userId, o.customerName, o.customerPhone, o.deliveryAddress, 
                o.notes, CAST(o.totalAmount AS BIGINT) AS totalAmount, 
                CAST(ISNULL(o.shippingFee, 0) AS BIGINT) AS shippingFee,
-               CAST(ISNULL(o.discountAmount, 0) AS BIGINT) AS discountAmount, o.couponCode,
+               CAST(ISNULL(o.discountAmount, 0) AS BIGINT) AS discountAmount, o.couponCode, o.freeshipCouponCode,
                o.status, o.paymentMethod, o.paymentStatus,
                o.cancelReason, CAST(ISNULL(o.walletAmountUsed, 0) AS BIGINT) AS walletAmountUsed,
                ISNULL(o.refundStatus, 'None') AS refundStatus,
@@ -1225,13 +1492,9 @@ export async function getOrderByCode(code: string): Promise<Order | null> {
         return order;
       }
       return null;
-    }
-  } catch (err) {
-    console.error('Error fetching order from cloud:', err);
-    if (process.env.NODE_ENV === 'production') throw err;
+    });
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Database unavailable for order lookup');
-  return inMemoryOrders.find(o => o.orderCode === cleanCode) || null;
+  return inMemoryOrders.find((o) => o.orderCode === cleanCode) || null;
 }
 
 export async function getOrders(filter?: {
@@ -1245,14 +1508,23 @@ export async function getOrders(filter?: {
   limit?: number;
 }): Promise<Order[]> {
   const cleanSearch = (filter?.search || '').trim().replace(/^#+/, '');
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  const rawPage = filter?.page;
+  const page = typeof rawPage === 'number' && Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const rawLimit = filter?.limit;
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit >= 1
+      ? Math.min(200, Math.floor(rawLimit))
+      : 50;
+  const offset = (page - 1) * limit;
+
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureDineInAndLogSchema();
       let query = `
         SELECT o.id, o.orderCode, o.userId, o.customerName, o.customerPhone, o.deliveryAddress, 
                o.notes, CAST(o.totalAmount AS BIGINT) AS totalAmount,
                CAST(ISNULL(o.shippingFee, 0) AS BIGINT) AS shippingFee,
-               CAST(ISNULL(o.discountAmount, 0) AS BIGINT) AS discountAmount, o.couponCode,
+               CAST(ISNULL(o.discountAmount, 0) AS BIGINT) AS discountAmount, o.couponCode, o.freeshipCouponCode,
                o.status, o.paymentMethod, o.paymentStatus,
                o.cancelReason, CAST(ISNULL(o.walletAmountUsed, 0) AS BIGINT) AS walletAmountUsed,
                ISNULL(o.refundStatus, 'None') AS refundStatus,
@@ -1299,9 +1571,6 @@ export async function getOrders(filter?: {
       }
       query += ` ORDER BY o.id DESC`;
 
-      const page = filter?.page || 1;
-      const limit = filter?.limit || 50;
-      const offset = (page - 1) * limit;
       req.input('offset', sql.Int, offset);
       req.input('limit', sql.Int, limit);
       query += ` OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY`;
@@ -1329,12 +1598,8 @@ export async function getOrders(filter?: {
         }
       }
       return orders;
-    }
-  } catch (err) {
-    console.error('Error fetching orders from cloud:', err);
-    if (process.env.NODE_ENV === 'production') throw err;
+    });
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Database unavailable for orders listing');
 
   let res = [...inMemoryOrders];
   if (filter?.userId) {
@@ -1367,9 +1632,7 @@ export async function getOrders(filter?: {
       (o.tableName || '').toLowerCase().includes(s)
     );
   }
-  const page = filter?.page || 1;
-  const limit = filter?.limit || 50;
-  return res.slice((page - 1) * limit, page * limit);
+  return res.slice(offset, offset + limit);
 }
 
 export async function hasUserPaidFirstVietqr(userId: number): Promise<boolean> {
@@ -1462,39 +1725,48 @@ export async function countPendingUnpaidDineInOrdersForTable(tableId: number): P
 
 export async function updateOrderStatus(
   orderCode: string,
-  status: string,
+  status?: string,
   paymentStatus?: string,
   cancelReason?: string
 ): Promise<boolean> {
   const cleanCode = orderCode.trim().replace(/^#+/, '');
-  const o = inMemoryOrders.find(ord => ord.orderCode === cleanCode);
+  const cleanStatus = typeof status === 'string' && status.trim() !== '' ? status.trim() : undefined;
+  const cleanPayStatus = typeof paymentStatus === 'string' && paymentStatus.trim() !== '' ? paymentStatus.trim() : undefined;
+  if (!cleanStatus && !cleanPayStatus && cancelReason === undefined) {
+    return false;
+  }
+
+  const o = inMemoryOrders.find((ord) => ord.orderCode === cleanCode);
   const updateLocal = () => {
     if (o) {
-      o.status = status as any;
-      if (paymentStatus) o.paymentStatus = paymentStatus as any;
+      if (cleanStatus) o.status = cleanStatus as any;
+      if (cleanPayStatus) o.paymentStatus = cleanPayStatus as any;
       if (cancelReason !== undefined) o.cancelReason = cancelReason;
       o.updatedAt = new Date().toISOString();
     }
   };
 
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
       const req = pool.request();
       req.input('code', sql.NVarChar(50), cleanCode);
-      req.input('status', sql.NVarChar(50), status);
 
-      let sqlQuery = `UPDATE Orders SET status = @status, updatedAt = GETDATE()`;
-      if (paymentStatus) {
-        req.input('payStatus', sql.NVarChar(50), paymentStatus);
-        sqlQuery += `, paymentStatus = @payStatus`;
+      const setClauses: string[] = ['updatedAt = GETDATE()'];
+      if (cleanStatus) {
+        req.input('status', sql.NVarChar(50), cleanStatus);
+        setClauses.push('status = @status');
+      }
+      if (cleanPayStatus) {
+        req.input('payStatus', sql.NVarChar(50), cleanPayStatus);
+        setClauses.push('paymentStatus = @payStatus');
       }
       if (cancelReason !== undefined) {
         req.input('cancelReason', sql.NVarChar(500), cancelReason);
-        sqlQuery += `, cancelReason = @cancelReason`;
+        setClauses.push('cancelReason = @cancelReason');
       }
-      sqlQuery += ` WHERE orderCode = @code AND status <> 'Completed'`;
-      if (paymentStatus === 'Paid') sqlQuery += ` AND status <> 'Cancelled'`;
+
+      let sqlQuery = `UPDATE Orders SET ${setClauses.join(', ')} WHERE orderCode = @code AND status <> 'Completed'`;
+      if (cleanPayStatus === 'Paid') sqlQuery += ` AND status <> 'Cancelled'`;
 
       const result = await req.query(sqlQuery);
       const updated = (result.rowsAffected?.[0] || 0) > 0;
@@ -1503,14 +1775,45 @@ export async function updateOrderStatus(
         invalidateProductsCache();
       }
       return updated;
-    }
-  } catch (err) {
-    console.error('Error updating order status in cloud:', err);
-    return false;
+    });
   }
-  if (process.env.NODE_ENV !== 'production' && o) {
+
+  if (o) {
     if (isOrderLocked(o.status)) return false;
     updateLocal();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Atomically mark an order's paymentStatus as Paid without touching concurrent Orders.status transitions.
+ */
+export async function markOrderPaid(orderCode: string): Promise<boolean> {
+  const cleanCode = orderCode.trim().replace(/^#+/, '');
+  const o = inMemoryOrders.find((ord) => ord.orderCode === cleanCode);
+
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      const req = pool.request();
+      req.input('code', sql.NVarChar(50), cleanCode);
+      const result = await req.query(`
+        UPDATE Orders
+        SET paymentStatus = 'Paid', updatedAt = GETDATE()
+        WHERE orderCode = @code AND status <> 'Cancelled'
+      `);
+      const updated = (result.rowsAffected?.[0] || 0) > 0;
+      if (updated && o) {
+        o.paymentStatus = 'Paid';
+        o.updatedAt = new Date().toISOString();
+      }
+      return updated;
+    });
+  }
+
+  if (o && o.status !== 'Cancelled') {
+    o.paymentStatus = 'Paid';
+    o.updatedAt = new Date().toISOString();
     return true;
   }
   return false;
@@ -1592,11 +1895,10 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
     return { success: false, message: 'Đơn hàng đang giao hoặc đã hoàn thành, không thể hủy!' };
   }
 
-  // Claim cancellation and refund atomically. The conditional UPDATE means
-  // concurrent cancellation requests cannot refund the same order twice.
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  // Claim cancellation, refund wallet, and restore coupon usage atomically.
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureDineInAndLogSchema();
       const tx = new sql.Transaction(pool);
       await tx.begin();
       try {
@@ -1606,9 +1908,9 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
         const allowed = allowProcessingCancel ? "('Pending', 'Processing')" : "('Pending')";
         const changed = await req.query(`
           UPDATE Orders SET status = 'Cancelled', cancelReason = @reason,
-            refundStatus = CASE WHEN paymentStatus = 'Paid' OR ISNULL(walletAmountUsed, 0) > 0 THEN 'Refunded' ELSE 'None' END,
+            refundStatus = CASE WHEN userId IS NOT NULL AND (paymentStatus = 'Paid' OR ISNULL(walletAmountUsed, 0) > 0) THEN 'Refunded' ELSE 'None' END,
             updatedAt = GETDATE()
-          OUTPUT INSERTED.userId, INSERTED.paymentStatus, INSERTED.totalAmount, INSERTED.walletAmountUsed
+          OUTPUT INSERTED.userId, INSERTED.paymentStatus, INSERTED.totalAmount, INSERTED.walletAmountUsed, INSERTED.couponCode, INSERTED.freeshipCouponCode
           WHERE orderCode = @code AND status IN ${allowed}
         `);
         const row = changed.recordset?.[0];
@@ -1616,7 +1918,9 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
           await tx.rollback();
           return { success: false, message: 'Đơn hàng đã thay đổi trạng thái hoặc đã được hủy' };
         }
-        const refundAmount = (row.paymentStatus === 'Paid' ? Number(row.totalAmount) || 0 : 0) + (Number(row.walletAmountUsed) || 0);
+        const refundAmount = row.userId
+          ? (row.paymentStatus === 'Paid' ? Number(row.totalAmount) || 0 : 0) + (Number(row.walletAmountUsed) || 0)
+          : 0;
         if (refundAmount > 0 && row.userId) {
           const walletReq = new sql.Request(tx);
           walletReq.input('userId', sql.Int, row.userId);
@@ -1624,6 +1928,24 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
           const walletRes = await walletReq.query('UPDATE Users SET walletBalance = ISNULL(walletBalance, 0) + @amount WHERE id = @userId');
           if ((walletRes.rowsAffected?.[0] || 0) !== 1) throw new Error('Wallet refund could not be committed');
         }
+
+        const couponCodesToRestore = Array.from(
+          new Set(
+            [row.couponCode, row.freeshipCouponCode]
+              .filter((c): c is string => Boolean(c && String(c).trim()))
+              .map((c) => String(c).trim().toUpperCase())
+          )
+        );
+        for (const couponCode of couponCodesToRestore) {
+          const cReq = new sql.Request(tx);
+          cReq.input('couponCode', sql.NVarChar(50), couponCode);
+          await cReq.query(`
+            UPDATE Coupons
+            SET usedCount = CASE WHEN ISNULL(usedCount, 0) > 0 THEN usedCount - 1 ELSE 0 END
+            WHERE UPPER(code) = UPPER(@couponCode)
+          `);
+        }
+
         await tx.commit();
         invalidateProductsCache();
         const local = inMemoryOrders.find(o => o.orderCode === cleanCode);
@@ -1635,55 +1957,32 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
         }
         return { success: true, message: 'Hủy đơn hàng thành công', refundedAmount: refundAmount };
       } catch (err) {
-        await tx.rollback();
+        try {
+          await tx.rollback();
+        } catch {
+          // ignore rollback error
+        }
         throw err;
       }
-    }
-    if (process.env.NODE_ENV === 'production') return { success: false, message: 'Không thể kết nối cơ sở dữ liệu để hủy đơn' };
-  } catch (err) {
-    console.error('Atomic order cancellation failed:', err);
-    return { success: false, message: 'Không thể hoàn tất hủy đơn và hoàn tiền' };
+    });
   }
 
-  // Calculate refund
-  // 1. If paid via gateway: refund totalAmount
-  // 2. If wallet was used: refund walletAmountUsed
+  // Non-DB dev mode fallback
   let refundAmount = 0;
-  if (order.paymentStatus === 'Paid') {
-    refundAmount += (order.totalAmount || 0);
-  }
-  if (order.walletAmountUsed && order.walletAmountUsed > 0) {
-    refundAmount += order.walletAmountUsed;
-  }
-
-  if (refundAmount > 0 && order.userId) {
-    await refundToUserWallet(order.userId, refundAmount);
+  if (order.userId) {
+    if (order.paymentStatus === 'Paid') {
+      refundAmount += (order.totalAmount || 0);
+    }
+    if (order.walletAmountUsed && order.walletAmountUsed > 0) {
+      refundAmount += order.walletAmountUsed;
+    }
+    if (refundAmount > 0) {
+      await refundToUserWallet(order.userId, refundAmount);
+    }
   }
 
   const refundStatus = refundAmount > 0 ? 'Refunded' : 'None';
 
-  // Update order status in cloud
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const req = pool.request();
-      req.input('code', sql.NVarChar(50), cleanCode);
-      req.input('reason', sql.NVarChar(500), cancelReason || 'Hủy theo yêu cầu');
-      req.input('refundStatus', sql.NVarChar(50), refundStatus);
-      await req.query(`
-        UPDATE Orders
-        SET status = 'Cancelled',
-            cancelReason = @reason,
-            refundStatus = @refundStatus,
-            updatedAt = GETDATE()
-        WHERE orderCode = @code
-      `);
-    }
-  } catch (err) {
-    console.error('Error cancelling order in cloud:', err);
-  }
-
-  // Local & in-memory update
   const inMem = inMemoryOrders.find(o => o.orderCode === cleanCode);
   if (inMem) {
     inMem.status = 'Cancelled';
@@ -1691,8 +1990,6 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
     inMem.refundStatus = refundStatus;
     inMem.updatedAt = new Date().toISOString();
   }
-
-
 
   return {
     success: true,
@@ -2418,13 +2715,9 @@ export async function getUserSpendingStats(userId: number): Promise<{
   orderCount: number;
   completedCount: number;
 }> {
-  let directTotalSpent = 0;
-  let directOrderCount = 0;
-  let directCompletedCount = 0;
-
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureGroupSchema(pool);
       const req = pool.request();
       req.input('userId', sql.Int, userId);
       const res = await req.query(`
@@ -2435,35 +2728,75 @@ export async function getUserSpendingStats(userId: number): Promise<{
         FROM Orders
         WHERE userId = @userId
       `);
-      if (res.recordset && res.recordset[0]) {
-        directTotalSpent = Number(res.recordset[0].totalSpent) || 0;
-        directOrderCount = Number(res.recordset[0].orderCount) || 0;
-        directCompletedCount = Number(res.recordset[0].completedCount) || 0;
+      const directTotalSpent = Number(res.recordset?.[0]?.totalSpent) || 0;
+      const directOrderCount = Number(res.recordset?.[0]?.orderCount) || 0;
+      const directCompletedCount = Number(res.recordset?.[0]?.completedCount) || 0;
+
+      const gReq = pool.request();
+      gReq.input('userId', sql.Int, userId);
+      const gRes = await gReq.query(`
+        SELECT g.code, g.hostUserId, g.membersData 
+        FROM GroupOrders g
+        INNER JOIN Orders o ON g.orderCode = o.orderCode
+        WHERE g.status = 'completed' 
+          AND (g.hostUserId IS NULL OR g.hostUserId != @userId)
+          AND o.status <> 'Cancelled'
+          AND (o.paymentStatus = 'Paid' OR o.status = 'Completed')
+          AND g.membersData LIKE '%"userId":' + CAST(@userId AS NVARCHAR) + '[^0-9]%'
+      `);
+
+      let groupOrderCount = 0;
+      let groupSpent = 0;
+      let groupCompletedCount = 0;
+
+      for (const row of gRes.recordset || []) {
+        try {
+          const members: GroupMember[] = JSON.parse(row.membersData || '[]');
+          const myMem = members.find((m) => m.userId === userId);
+          if (myMem && (myMem.items || []).length > 0) {
+            groupOrderCount++;
+            groupCompletedCount++;
+            const memSubtotal = (myMem.items || []).reduce((s, it) => s + it.price * it.quantity, 0);
+            const discountPct = calculateGroupDiscount(members.length).percentage;
+            const memDiscount = Math.round(memSubtotal * (discountPct / 100));
+            groupSpent += Math.max(0, memSubtotal - memDiscount);
+          }
+        } catch {
+          // ignore malformed membersData
+        }
       }
-    }
-  } catch (err) {
-    console.error('Error fetching user spending stats:', err);
+
+      return {
+        totalSpent: directTotalSpent + groupSpent,
+        orderCount: directOrderCount + groupOrderCount,
+        completedCount: directCompletedCount + groupCompletedCount,
+      };
+    });
   }
 
-  // Fallback to in-memory orders if pool not connected or empty
-  if (directOrderCount === 0 && directTotalSpent === 0) {
-    const userOrders = inMemoryOrders.filter((o) => o.userId === userId);
-    const completed = userOrders.filter(
-      (o) => o.status !== 'Cancelled' && (o.paymentStatus === 'Paid' || o.status === 'Completed')
-    );
-    directTotalSpent = completed.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    directOrderCount = userOrders.length;
-    directCompletedCount = completed.length;
-  }
+  // Non-DB dev mode in-memory fallback
+  const userOrders = inMemoryOrders.filter((o) => o.userId === userId);
+  const completed = userOrders.filter(
+    (o) => o.status !== 'Cancelled' && (o.paymentStatus === 'Paid' || o.status === 'Completed')
+  );
+  const directTotalSpent = completed.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+  const directOrderCount = userOrders.length;
+  const directCompletedCount = completed.length;
 
-  // Add stats from completed Group Orders where user was a participating member (not the host)
   let groupOrderCount = 0;
   let groupSpent = 0;
   let groupCompletedCount = 0;
 
-  // 1. In-memory completed group orders
   for (const grp of inMemoryGroupOrders) {
-    if (grp.status === 'completed' && grp.hostUserId !== userId) {
+    if (grp.status === 'completed' && grp.hostUserId !== userId && grp.orderCode) {
+      const linkedOrder = inMemoryOrders.find((o) => o.orderCode === grp.orderCode);
+      if (
+        !linkedOrder ||
+        linkedOrder.status === 'Cancelled' ||
+        (linkedOrder.paymentStatus !== 'Paid' && linkedOrder.status !== 'Completed')
+      ) {
+        continue;
+      }
       const myMember = grp.members?.find((m) => m.userId === userId);
       if (myMember && (myMember.items || []).length > 0) {
         groupOrderCount++;
@@ -2474,43 +2807,6 @@ export async function getUserSpendingStats(userId: number): Promise<{
         groupSpent += Math.max(0, memSubtotal - memDiscount);
       }
     }
-  }
-
-  // 2. Cloud SQL completed group orders if available
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
-      const gReq = pool.request();
-      gReq.input('userId', sql.Int, userId);
-      const gRes = await gReq.query(`
-        SELECT code, hostUserId, membersData 
-        FROM GroupOrders 
-        WHERE status = 'completed' 
-          AND (hostUserId IS NULL OR hostUserId != @userId)
-          AND membersData LIKE '%"userId":' + CAST(@userId AS NVARCHAR) + '[^0-9]%'
-      `);
-      if (gRes.recordset && gRes.recordset.length > 0) {
-        groupOrderCount = 0;
-        groupSpent = 0;
-        groupCompletedCount = 0;
-        for (const row of gRes.recordset) {
-          try {
-            const members: GroupMember[] = JSON.parse(row.membersData || '[]');
-            const myMem = members.find((m) => m.userId === userId);
-            if (myMem && (myMem.items || []).length > 0) {
-              groupOrderCount++;
-              groupCompletedCount++;
-              const memSubtotal = (myMem.items || []).reduce((s, it) => s + it.price * it.quantity, 0);
-              const discountPct = calculateGroupDiscount(members.length).percentage;
-              const memDiscount = Math.round(memSubtotal * (discountPct / 100));
-              groupSpent += Math.max(0, memSubtotal - memDiscount);
-            }
-          } catch { }
-        }
-      }
-    }
-  } catch (gErr) {
-    console.error('Error fetching group order member spending stats:', gErr);
   }
 
   return {
@@ -3085,8 +3381,10 @@ let inMemoryGroupOrders: GroupOrder[] = [];
 export async function createGroupOrder(data: {
   hostName: string;
   hostUserId?: number | null;
+  branchId?: number;
 }): Promise<GroupOrder> {
   const code = generateGroupCode();
+  const branchId = normalizeBranchId(data.branchId);
   const hostMember: GroupMember = {
     id: `host-${Date.now()}`,
     name: data.hostName.trim() || 'Trưởng nhóm',
@@ -3101,6 +3399,7 @@ export async function createGroupOrder(data: {
     code,
     hostName: data.hostName.trim() || 'Trưởng nhóm',
     hostUserId: data.hostUserId || null,
+    branchId,
     status: 'active',
     members: [hostMember],
     createdAt: new Date().toISOString(),
@@ -3109,43 +3408,42 @@ export async function createGroupOrder(data: {
 
   const enriched = computeGroupOrderStats(newGroup);
 
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureGroupSchema(pool);
       const req = pool.request();
       req.input('code', sql.NVarChar(50), code);
       req.input('hostName', sql.NVarChar(150), hostMember.name);
       req.input('hostUserId', sql.Int, data.hostUserId || null);
+      req.input('branchId', sql.Int, branchId);
       req.input('membersData', sql.NVarChar(sql.MAX), JSON.stringify([hostMember]));
       const res = await req.query(`
-        INSERT INTO GroupOrders (code, hostName, hostUserId, status, membersData, createdAt, updatedAt)
-        OUTPUT INSERTED.id, INSERTED.code, INSERTED.hostName, INSERTED.hostUserId, INSERTED.status, INSERTED.createdAt, INSERTED.updatedAt
-        VALUES (@code, @hostName, @hostUserId, 'active', @membersData, GETDATE(), GETDATE())
+        INSERT INTO GroupOrders (code, hostName, hostUserId, branchId, status, membersData, createdAt, updatedAt)
+        OUTPUT INSERTED.id, INSERTED.code, INSERTED.hostName, INSERTED.hostUserId, ISNULL(INSERTED.branchId, 1) AS branchId, INSERTED.status, INSERTED.createdAt, INSERTED.updatedAt
+        VALUES (@code, @hostName, @hostUserId, @branchId, 'active', @membersData, GETDATE(), GETDATE())
       `);
       if (res.recordset && res.recordset[0]) {
         enriched.id = res.recordset[0].id;
+        enriched.branchId = normalizeBranchId(res.recordset[0].branchId);
       }
       inMemoryGroupOrders.unshift(enriched);
       return enriched;
-    }
-  } catch (err) {
-    console.error('Error creating group order in cloud:', err);
-    throw err;
+    });
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Database unavailable for group creation');
+
   inMemoryGroupOrders.unshift(enriched);
   return enriched;
 }
 
 export async function getGroupOrderByCode(code: string): Promise<GroupOrder | null> {
   const cleanCode = (code || '').trim().toUpperCase();
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureGroupSchema(pool);
       const req = pool.request();
       req.input('code', sql.NVarChar(50), cleanCode);
       const res = await req.query(`
-        SELECT id, code, hostName, hostUserId, status, orderCode, membersData, createdAt, updatedAt
+        SELECT id, code, hostName, hostUserId, ISNULL(branchId, 1) AS branchId, status, orderCode, membersData, createdAt, updatedAt
         FROM GroupOrders
         WHERE code = @code
       `);
@@ -3162,6 +3460,7 @@ export async function getGroupOrderByCode(code: string): Promise<GroupOrder | nu
           code: row.code,
           hostName: row.hostName,
           hostUserId: row.hostUserId,
+          branchId: normalizeBranchId(row.branchId),
           status: row.status,
           orderCode: row.orderCode,
           members,
@@ -3175,12 +3474,8 @@ export async function getGroupOrderByCode(code: string): Promise<GroupOrder | nu
         return enriched;
       }
       return null;
-    }
-  } catch (err) {
-    console.error('Error fetching group order from cloud:', err);
-    if (process.env.NODE_ENV === 'production') throw err;
+    });
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Database unavailable for group lookup');
 
   const inMem = inMemoryGroupOrders.find(g => g.code === cleanCode);
   return inMem ? computeGroupOrderStats(inMem) : null;
@@ -3205,9 +3500,9 @@ export async function saveGroupOrderMembers(
     }
   };
 
-  try {
-    const pool = await getCloudPool();
-    if (pool) {
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureGroupSchema(pool);
       const req = pool.request();
       req.input('code', sql.NVarChar(50), cleanCode);
       req.input('membersData', sql.NVarChar(sql.MAX), membersJson);
@@ -3225,16 +3520,138 @@ export async function saveGroupOrderMembers(
       const saved = (result.rowsAffected?.[0] || 0) > 0;
       if (saved) updateLocal();
       return saved;
-    }
-  } catch (err) {
-    console.error('Error saving group order members in cloud:', err);
-    return false;
+    });
   }
-  if (process.env.NODE_ENV !== 'production') {
-    updateLocal();
-    return true;
+
+  updateLocal();
+  return true;
+}
+
+type GroupMutationResult<T> = {
+  ok: boolean;
+  save?: boolean;
+  nextStatus?: 'active' | 'locked' | 'completed';
+  nextOrderCode?: string;
+  payload: T;
+};
+
+type GroupActionResult = {
+  success: boolean;
+  notFound?: boolean;
+  status?: number;
+  message?: string;
+  group?: GroupOrder;
+  member?: GroupMember;
+};
+
+async function mutateGroupOrderAtomic<T>(
+  code: string,
+  mutator: (group: GroupOrder | null) => GroupMutationResult<T>
+): Promise<T> {
+  const cleanCode = (code || '').trim().toUpperCase();
+
+  if (mustUseDatabase()) {
+    return await withRequiredCloudPool(async (pool) => {
+      await ensureGroupSchema(pool);
+      const tx = new sql.Transaction(pool);
+      await tx.begin();
+      try {
+        const readReq = new sql.Request(tx);
+        readReq.input('code', sql.NVarChar(50), cleanCode);
+        const res = await readReq.query(`
+          SELECT id, code, hostName, hostUserId, ISNULL(branchId, 1) AS branchId, status, orderCode, membersData, createdAt, updatedAt
+          FROM GroupOrders WITH (UPDLOCK, HOLDLOCK)
+          WHERE code = @code
+        `);
+
+        let group: GroupOrder | null = null;
+        if (res.recordset && res.recordset[0]) {
+          const row = res.recordset[0];
+          let members: GroupMember[] = [];
+          try {
+            members = row.membersData ? JSON.parse(row.membersData) : [];
+          } catch {
+            members = [];
+          }
+          group = {
+            id: row.id,
+            code: row.code,
+            hostName: row.hostName,
+            hostUserId: row.hostUserId,
+            branchId: normalizeBranchId(row.branchId),
+            status: row.status,
+            orderCode: row.orderCode,
+            members,
+            createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : new Date().toISOString(),
+            updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : new Date().toISOString(),
+          };
+        }
+
+        const mutation = mutator(group);
+        if (!group || !mutation.ok || !mutation.save) {
+          await tx.rollback();
+          return mutation.payload;
+        }
+
+        const writeReq = new sql.Request(tx);
+        writeReq.input('code', sql.NVarChar(50), cleanCode);
+        writeReq.input('membersData', sql.NVarChar(sql.MAX), JSON.stringify(group.members || []));
+        let sqlQuery = `UPDATE GroupOrders SET membersData = @membersData, updatedAt = GETDATE()`;
+        if (mutation.nextStatus) {
+          writeReq.input('status', sql.NVarChar(50), mutation.nextStatus);
+          sqlQuery += `, status = @status`;
+          group.status = mutation.nextStatus;
+        }
+        if (mutation.nextOrderCode) {
+          writeReq.input('orderCode', sql.NVarChar(50), mutation.nextOrderCode);
+          sqlQuery += `, orderCode = @orderCode`;
+          group.orderCode = mutation.nextOrderCode;
+        }
+        sqlQuery += ` WHERE code = @code`;
+        await writeReq.query(sqlQuery);
+        await tx.commit();
+
+        group.updatedAt = new Date().toISOString();
+        const enriched = computeGroupOrderStats(group);
+        const idx = inMemoryGroupOrders.findIndex((g) => g.code === cleanCode);
+        if (idx >= 0) inMemoryGroupOrders[idx] = enriched;
+        else inMemoryGroupOrders.unshift(enriched);
+
+        return mutation.payload;
+      } catch (err) {
+        try {
+          await tx.rollback();
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      }
+    });
   }
-  return false;
+
+  // Non-DB dev mode
+  const existing = inMemoryGroupOrders.find((g) => g.code === cleanCode) || null;
+  const workingCopy: GroupOrder | null = existing
+    ? {
+        ...existing,
+        branchId: normalizeBranchId(existing.branchId),
+        members: (existing.members || []).map((m) => ({
+          ...m,
+          items: (m.items || []).map((it) => ({ ...it })),
+        })),
+      }
+    : null;
+
+  const mutation = mutator(workingCopy);
+  if (workingCopy && mutation.ok && mutation.save) {
+    if (mutation.nextStatus) workingCopy.status = mutation.nextStatus;
+    if (mutation.nextOrderCode) workingCopy.orderCode = mutation.nextOrderCode;
+    workingCopy.updatedAt = new Date().toISOString();
+    const enriched = computeGroupOrderStats(workingCopy);
+    const idx = inMemoryGroupOrders.findIndex((g) => g.code === cleanCode);
+    if (idx >= 0) inMemoryGroupOrders[idx] = enriched;
+  }
+  return mutation.payload;
 }
 
 export async function joinGroupOrder(
@@ -3242,50 +3659,56 @@ export async function joinGroupOrder(
   memberName: string,
   userId?: number | null,
   memberId?: string
-): Promise<{ success: boolean; message?: string; group?: GroupOrder; member?: GroupMember }> {
-  const group = await getGroupOrderByCode(code);
-  if (!group) {
-    return { success: false, message: 'Không tìm thấy nhóm với mã này' };
-  }
+): Promise<GroupActionResult> {
+  return await mutateGroupOrderAtomic<GroupActionResult>(code, (group) => {
+    if (!group) {
+      return { ok: false, payload: { success: false, notFound: true, message: 'Không tìm thấy nhóm với mã này' } };
+    }
+    if (group.status !== 'active') {
+      return { ok: false, payload: { success: false, status: 409, message: 'Nhóm này đã bị khóa hoặc đã hoàn tất đơn hàng' } };
+    }
 
-  if (group.status !== 'active') {
-    return { success: false, message: 'Nhóm này đã bị khóa hoặc đã hoàn tất đơn hàng' };
-  }
+    const name = memberName.trim();
+    if (!name) {
+      return { ok: false, payload: { success: false, status: 400, message: 'Vui lòng nhập tên của bạn' } };
+    }
 
-  const name = memberName.trim();
-  if (!name) {
-    return { success: false, message: 'Vui lòng nhập tên của bạn' };
-  }
+    // Match by authenticated userId first, or by unclaimed memberId (never hijack another userId)
+    let existingMember = group.members.find((m) => Boolean(userId && m.userId === userId));
+    if (!existingMember && memberId) {
+      existingMember = group.members.find((m) => m.id === memberId && !m.userId);
+    }
 
-  // Check if member already exists by provided memberId or (userId / name)
-  let existingMember = group.members.find(
-    m => Boolean(userId && m.userId === userId)
-  );
+    if (existingMember) {
+      existingMember.name = name;
+      if (userId && !existingMember.userId) existingMember.userId = userId;
+      return {
+        ok: true,
+        save: true,
+        payload: { success: true, group: computeGroupOrderStats(group), member: existingMember },
+      };
+    }
 
-  if (existingMember) {
-    existingMember.name = name;
-    if (userId && !existingMember.userId) existingMember.userId = userId;
-    if (!(await saveGroupOrderMembers(group.code, group.members))) return { success: false, message: 'Không lưu được thành viên nhóm' };
-    return { success: true, group: computeGroupOrderStats(group), member: existingMember };
-  }
+    if (group.members.length >= MAX_GROUP_MEMBERS) {
+      return { ok: false, payload: { success: false, status: 400, message: `Nhóm đã đạt số lượng tối đa (${MAX_GROUP_MEMBERS} người)` } };
+    }
 
-  // Check group max limit (10 members)
-  if (group.members.length >= MAX_GROUP_MEMBERS) {
-    return { success: false, message: `Nhóm đã đạt số lượng tối đa (${MAX_GROUP_MEMBERS} người)` };
-  }
+    const newMember: GroupMember = {
+      id: `mem-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      name,
+      isHost: false,
+      userId: userId || null,
+      joinedAt: new Date().toISOString(),
+      items: [],
+    };
 
-  const newMember: GroupMember = {
-    id: `mem-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-    name,
-    isHost: false,
-    userId: userId || null,
-    joinedAt: new Date().toISOString(),
-    items: [],
-  };
-
-  group.members.push(newMember);
-  if (!(await saveGroupOrderMembers(group.code, group.members))) return { success: false, message: 'Không lưu được thành viên nhóm' };
-  return { success: true, group: computeGroupOrderStats(group), member: newMember };
+    group.members.push(newMember);
+    return {
+      ok: true,
+      save: true,
+      payload: { success: true, group: computeGroupOrderStats(group), member: newMember },
+    };
+  });
 }
 
 export async function updateGroupMemberItem(
@@ -3302,176 +3725,189 @@ export async function updateGroupMemberItem(
     note?: string;
   },
   requesterMemberId?: string
-): Promise<{ success: boolean; message?: string; group?: GroupOrder }> {
-  const group = await getGroupOrderByCode(code);
-  if (!group) {
-    return { success: false, message: 'Không tìm thấy nhóm' };
-  }
-
-  if (group.status !== 'active') {
-    return { success: false, message: 'Nhóm đang bị khóa hoặc đã hoàn tất, không thể chỉnh sửa món' };
-  }
-
-  // Authorization check (Test Case 4.1): Only the member themselves or the Host can modify items
-  if (requesterMemberId && requesterMemberId !== memberId) {
-    const requester = group.members.find(m => m.id === requesterMemberId);
-    if (!requester?.isHost) {
-      return { success: false, message: 'Bạn không có quyền chỉnh sửa phần ăn của thành viên khác' };
+): Promise<GroupActionResult> {
+  return await mutateGroupOrderAtomic<GroupActionResult>(code, (group) => {
+    if (!group) {
+      return { ok: false, payload: { success: false, notFound: true, message: 'Không tìm thấy nhóm' } };
     }
-  }
 
-  const member = group.members.find(m => m.id === memberId);
-  if (!member) {
-    return { success: false, message: 'Thành viên không thuộc nhóm này' };
-  }
-
-  if (!member.items) member.items = [];
-
-  if (action === 'add') {
-    if (!itemData.productId || !itemData.productName || !itemData.price) {
-      return { success: false, message: 'Dữ liệu món ăn không hợp lệ' };
+    if (group.status !== 'active') {
+      return { ok: false, payload: { success: false, status: 409, message: 'Nhóm đang bị khóa hoặc đã hoàn tất, không thể chỉnh sửa món' } };
     }
-    const qty = Math.max(1, itemData.quantity || 1);
-    const toppingsStr = typeof itemData.toppings === 'string' ? itemData.toppings : JSON.stringify(itemData.toppings || []);
-    const noteStr = (itemData.note || '').trim();
 
-    // Check if duplicate item (same product, same toppings, same note)
-    const existingIdx = member.items.findIndex(it =>
-      it.productId === itemData.productId &&
-      (it.toppings || '') === toppingsStr &&
-      (it.note || '') === noteStr
-    );
-
-    if (existingIdx >= 0) {
-      member.items[existingIdx].quantity += qty;
-      member.items[existingIdx].total = member.items[existingIdx].price * member.items[existingIdx].quantity;
-    } else {
-      const newItem: GroupMemberItem = {
-        id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        productId: itemData.productId,
-        productName: itemData.productName,
-        price: itemData.price,
-        quantity: qty,
-        toppings: toppingsStr,
-        note: noteStr,
-        total: itemData.price * qty,
-      };
-      member.items.push(newItem);
-    }
-  } else if (action === 'remove') {
-    if (!itemData.itemId) {
-      return { success: false, message: 'Thiếu mã món cần xóa' };
-    }
-    member.items = member.items.filter(it => it.id !== itemData.itemId);
-  } else if (action === 'update_qty') {
-    if (!itemData.itemId) {
-      return { success: false, message: 'Thiếu mã món cần cập nhật' };
-    }
-    const item = member.items.find(it => it.id === itemData.itemId);
-    if (item) {
-      const newQty = itemData.quantity ?? 0;
-      if (newQty <= 0) {
-        member.items = member.items.filter(it => it.id !== itemData.itemId);
-      } else {
-        item.quantity = newQty;
-        item.total = item.price * newQty;
+    // Authorization check: Only the member themselves or the Host can modify items
+    if (requesterMemberId && requesterMemberId !== memberId) {
+      const requester = group.members.find(m => m.id === requesterMemberId);
+      if (!requester?.isHost) {
+        return { ok: false, payload: { success: false, status: 403, message: 'Bạn không có quyền chỉnh sửa phần ăn của thành viên khác' } };
       }
     }
-  }
 
-  if (!(await saveGroupOrderMembers(group.code, group.members))) return { success: false, message: 'Không lưu được món của nhóm' };
-  return { success: true, group: computeGroupOrderStats(group) };
+    const member = group.members.find(m => m.id === memberId);
+    if (!member) {
+      return { ok: false, payload: { success: false, status: 404, message: 'Thành viên không thuộc nhóm này' } };
+    }
+
+    if (!member.items) member.items = [];
+
+    if (action === 'add') {
+      if (!itemData.productId || !itemData.productName || itemData.price === undefined || itemData.price === null) {
+        return { ok: false, payload: { success: false, status: 400, message: 'Dữ liệu món ăn không hợp lệ' } };
+      }
+      const qty = Math.max(1, Math.min(99, Math.floor(Number(itemData.quantity || 1))));
+      const toppingsStr = typeof itemData.toppings === 'string' ? itemData.toppings : JSON.stringify(itemData.toppings || []);
+      const noteStr = (itemData.note || '').trim();
+
+      const existingIdx = member.items.findIndex(it =>
+        it.productId === itemData.productId &&
+        (it.toppings || '') === toppingsStr &&
+        (it.note || '') === noteStr
+      );
+
+      if (existingIdx >= 0) {
+        member.items[existingIdx].quantity = Math.min(99, member.items[existingIdx].quantity + qty);
+        member.items[existingIdx].total = member.items[existingIdx].price * member.items[existingIdx].quantity;
+      } else {
+        const newItem: GroupMemberItem = {
+          id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          productId: itemData.productId,
+          productName: itemData.productName,
+          price: itemData.price,
+          quantity: qty,
+          toppings: toppingsStr,
+          note: noteStr,
+          total: itemData.price * qty,
+        };
+        member.items.push(newItem);
+      }
+    } else if (action === 'remove') {
+      if (!itemData.itemId) {
+        return { ok: false, payload: { success: false, status: 400, message: 'Thiếu mã món cần xóa' } };
+      }
+      member.items = member.items.filter(it => it.id !== itemData.itemId);
+    } else if (action === 'update_qty') {
+      if (!itemData.itemId) {
+        return { ok: false, payload: { success: false, status: 400, message: 'Thiếu mã món cần cập nhật' } };
+      }
+      const item = member.items.find(it => it.id === itemData.itemId);
+      if (item) {
+        const newQty = Math.min(99, Math.floor(Number(itemData.quantity ?? 0)));
+        if (newQty <= 0) {
+          member.items = member.items.filter(it => it.id !== itemData.itemId);
+        } else {
+          item.quantity = newQty;
+          item.total = item.price * newQty;
+        }
+      }
+    }
+
+    return { ok: true, save: true, payload: { success: true, group: computeGroupOrderStats(group) } };
+  });
 }
 
 export async function removeGroupMember(
   code: string,
   memberIdToRemove: string,
   requesterMemberId?: string
-): Promise<{ success: boolean; message?: string; group?: GroupOrder }> {
-  const group = await getGroupOrderByCode(code);
-  if (!group) return { success: false, message: 'Không tìm thấy nhóm' };
-  if (group.status !== 'active') {
-    return { success: false, message: 'Nhóm đang bị khóa hoặc đã hoàn tất, không thể thay đổi thành viên' };
-  }
-
-  const memberToRemove = group.members.find(m => m.id === memberIdToRemove);
-  if (!memberToRemove) return { success: false, message: 'Thành viên không tồn tại trong nhóm' };
-  if (memberToRemove.isHost) return { success: false, message: 'Không thể xóa trưởng nhóm khỏi phòng' };
-
-  if (requesterMemberId) {
-    const requester = group.members.find(m => m.id === requesterMemberId);
-    if (!requester?.isHost && requesterMemberId !== memberIdToRemove) {
-      return { success: false, message: 'Bạn không có quyền xóa thành viên này' };
+): Promise<GroupActionResult> {
+  return await mutateGroupOrderAtomic<GroupActionResult>(code, (group) => {
+    if (!group) return { ok: false, payload: { success: false, notFound: true, message: 'Không tìm thấy nhóm' } };
+    if (group.status !== 'active') {
+      return { ok: false, payload: { success: false, status: 409, message: 'Nhóm đang bị khóa hoặc đã hoàn tất, không thể thay đổi thành viên' } };
     }
-  }
 
-  group.members = group.members.filter(m => m.id !== memberIdToRemove);
-  if (!(await saveGroupOrderMembers(group.code, group.members))) return { success: false, message: 'Không lưu được thay đổi thành viên' };
-  return { success: true, group: computeGroupOrderStats(group) };
+    const memberToRemove = group.members.find(m => m.id === memberIdToRemove);
+    if (!memberToRemove) return { ok: false, payload: { success: false, status: 404, message: 'Thành viên không tồn tại trong nhóm' } };
+    if (memberToRemove.isHost) return { ok: false, payload: { success: false, status: 400, message: 'Không thể xóa trưởng nhóm khỏi phòng' } };
+
+    if (requesterMemberId) {
+      const requester = group.members.find(m => m.id === requesterMemberId);
+      if (!requester?.isHost && requesterMemberId !== memberIdToRemove) {
+        return { ok: false, payload: { success: false, status: 403, message: 'Bạn không có quyền xóa thành viên này' } };
+      }
+    }
+
+    group.members = group.members.filter(m => m.id !== memberIdToRemove);
+    return { ok: true, save: true, payload: { success: true, group: computeGroupOrderStats(group) } };
+  });
 }
 
 export async function lockGroupOrder(
   code: string,
   requesterMemberId?: string,
   requesterUserId?: number | null
-): Promise<{ success: boolean; message?: string; group?: GroupOrder }> {
-  const group = await getGroupOrderByCode(code);
-  if (!group) return { success: false, message: 'Không tìm thấy nhóm' };
-
-  // Authorization check (Test Case 4.1): Only host can lock
-  if (requesterMemberId || requesterUserId) {
-    const isHost =
-      (requesterMemberId && group.members.some(m => m.id === requesterMemberId && m.isHost)) ||
-      (requesterUserId && group.hostUserId === requesterUserId);
-    if (!isHost) {
-      return { success: false, message: 'Chỉ trưởng nhóm mới có quyền khóa chốt đơn nhóm' };
+): Promise<GroupActionResult> {
+  return await mutateGroupOrderAtomic<GroupActionResult>(code, (group) => {
+    if (!group) return { ok: false, payload: { success: false, notFound: true, message: 'Không tìm thấy nhóm' } };
+    if (group.status === 'completed') {
+      return { ok: false, payload: { success: false, status: 409, message: 'Đơn nhóm đã hoàn tất thanh toán' } };
     }
-  }
 
-  if (group.members.length < MIN_GROUP_MEMBERS) {
-    return { success: false, message: `Nhóm cần tối thiểu ${MIN_GROUP_MEMBERS} người để đặt đơn nhóm!` };
-  }
+    if (requesterMemberId || requesterUserId) {
+      const isHost =
+        (requesterMemberId && group.members.some(m => m.id === requesterMemberId && m.isHost)) ||
+        (requesterUserId && group.hostUserId === requesterUserId);
+      if (!isHost) {
+        return { ok: false, payload: { success: false, status: 403, message: 'Chỉ trưởng nhóm mới có quyền khóa chốt đơn nhóm' } };
+      }
+    }
 
-  const enriched = computeGroupOrderStats(group);
-  if ((enriched.totalQuantity || 0) === 0) {
-    return { success: false, message: 'Nhóm chưa chọn món ăn nào!' };
-  }
+    if (group.members.length < MIN_GROUP_MEMBERS) {
+      return { ok: false, payload: { success: false, status: 400, message: `Nhóm cần tối thiểu ${MIN_GROUP_MEMBERS} người để đặt đơn nhóm!` } };
+    }
 
-  group.status = 'locked';
-  if (!(await saveGroupOrderMembers(group.code, group.members, 'locked'))) return { success: false, message: 'Không khóa được đơn nhóm' };
-  return { success: true, group: computeGroupOrderStats(group) };
+    const enriched = computeGroupOrderStats(group);
+    if ((enriched.totalQuantity || 0) === 0) {
+      return { ok: false, payload: { success: false, status: 400, message: 'Nhóm chưa chọn món ăn nào!' } };
+    }
+
+    group.status = 'locked';
+    return {
+      ok: true,
+      save: true,
+      nextStatus: 'locked',
+      payload: { success: true, group: computeGroupOrderStats(group) },
+    };
+  });
 }
 
 export async function unlockGroupOrder(
   code: string,
   requesterMemberId?: string,
   requesterUserId?: number | null
-): Promise<{ success: boolean; message?: string; group?: GroupOrder }> {
-  const group = await getGroupOrderByCode(code);
-  if (!group) return { success: false, message: 'Không tìm thấy nhóm' };
-  if (group.status === 'completed') return { success: false, message: 'Đơn nhóm đã hoàn tất thanh toán, không thể mở lại' };
-
-  // Authorization check: Only host can unlock
-  if (requesterMemberId || requesterUserId) {
-    const isHost =
-      (requesterMemberId && group.members.some(m => m.id === requesterMemberId && m.isHost)) ||
-      (requesterUserId && group.hostUserId === requesterUserId);
-    if (!isHost) {
-      return { success: false, message: 'Chỉ trưởng nhóm mới có quyền mở khóa lại phòng' };
+): Promise<GroupActionResult> {
+  return await mutateGroupOrderAtomic<GroupActionResult>(code, (group) => {
+    if (!group) return { ok: false, payload: { success: false, notFound: true, message: 'Không tìm thấy nhóm' } };
+    if (group.status === 'completed') {
+      return { ok: false, payload: { success: false, status: 409, message: 'Đơn nhóm đã hoàn tất thanh toán, không thể mở lại' } };
     }
-  }
 
-  group.status = 'active';
-  if (!(await saveGroupOrderMembers(group.code, group.members, 'active'))) return { success: false, message: 'Không mở khóa được đơn nhóm' };
-  return { success: true, group: computeGroupOrderStats(group) };
+    if (requesterMemberId || requesterUserId) {
+      const isHost =
+        (requesterMemberId && group.members.some(m => m.id === requesterMemberId && m.isHost)) ||
+        (requesterUserId && group.hostUserId === requesterUserId);
+      if (!isHost) {
+        return { ok: false, payload: { success: false, status: 403, message: 'Chỉ trưởng nhóm mới có quyền mở khóa lại phòng' } };
+      }
+    }
+
+    group.status = 'active';
+    return {
+      ok: true,
+      save: true,
+      nextStatus: 'active',
+      payload: { success: true, group: computeGroupOrderStats(group) },
+    };
+  });
 }
 
 export async function completeGroupOrder(code: string, orderCode: string): Promise<boolean> {
-  const group = await getGroupOrderByCode(code);
-  if (!group) return false;
-  group.status = 'completed';
-  group.orderCode = orderCode;
-  return await saveGroupOrderMembers(group.code, group.members, 'completed', orderCode);
+  return await mutateGroupOrderAtomic(code, (group) => {
+    if (!group) return { ok: false, payload: false };
+    group.status = 'completed';
+    group.orderCode = orderCode;
+    return { ok: true, save: true, nextStatus: 'completed', nextOrderCode: orderCode, payload: true };
+  });
 }
 
 // ==========================================
@@ -3780,30 +4216,32 @@ export async function getUserCartItems(
 ): Promise<StoredCartItem[]> {
   const safeBranch = Number(branchId) === 2 ? 2 : 1;
   const memKey = `${userId}_${safeBranch}`;
-  const pool = await getCloudPool();
-  if (!pool) {
+  if (!mustUseDatabase()) {
     return inMemoryCarts.get(memKey) || [];
   }
-  await ensureCartTables(pool);
 
-  const req = pool.request();
-  req.input('userId', sql.Int, userId);
-  req.input('branchId', sql.Int, safeBranch);
-  const res = await req.query(`
-    SELECT ci.cartItemId, ci.productId, ci.quantity, ci.selectedToppings, ci.note
-    FROM CartItems ci
-    INNER JOIN Cart c ON ci.cartId = c.id
-    WHERE c.userId = @userId AND c.branchId = @branchId
-    ORDER BY ci.id ASC
-  `);
+  return await withRequiredCloudPool(async (pool) => {
+    await ensureCartTables(pool);
 
-  return (res.recordset || []).map((r: any) => ({
-    cartItemId: String(r.cartItemId),
-    productId: Number(r.productId),
-    quantity: Number(r.quantity) || 1,
-    selectedToppings: parseToppingsField(r.selectedToppings),
-    note: r.note || '',
-  }));
+    const req = pool.request();
+    req.input('userId', sql.Int, userId);
+    req.input('branchId', sql.Int, safeBranch);
+    const res = await req.query(`
+      SELECT ci.cartItemId, ci.productId, ci.quantity, ci.selectedToppings, ci.note
+      FROM CartItems ci
+      INNER JOIN Cart c ON ci.cartId = c.id
+      WHERE c.userId = @userId AND c.branchId = @branchId
+      ORDER BY ci.id ASC
+    `);
+
+    return (res.recordset || []).map((r: any) => ({
+      cartItemId: String(r.cartItemId),
+      productId: Number(r.productId),
+      quantity: Number(r.quantity) || 1,
+      selectedToppings: parseToppingsField(r.selectedToppings),
+      note: r.note || '',
+    }));
+  });
 }
 
 /**
@@ -3816,55 +4254,57 @@ export async function replaceUserCartItems(
 ): Promise<void> {
   const safeBranch = Number(branchId) === 2 ? 2 : 1;
   const memKey = `${userId}_${safeBranch}`;
-  const pool = await getCloudPool();
-  if (!pool) {
+  if (!mustUseDatabase()) {
     inMemoryCarts.set(memKey, items.map((i) => ({ ...i })));
     return;
   }
-  await ensureCartTables(pool);
 
-  const transaction = new sql.Transaction(pool);
-  await transaction.begin();
-  try {
-    const cartReq = new sql.Request(transaction);
-    cartReq.input('userId', sql.Int, userId);
-    cartReq.input('branchId', sql.Int, safeBranch);
-    const cartRes = await cartReq.query(`
-      IF NOT EXISTS (SELECT 1 FROM Cart WITH (UPDLOCK, HOLDLOCK) WHERE userId = @userId AND branchId = @branchId)
-        INSERT INTO Cart (userId, branchId) VALUES (@userId, @branchId);
-      UPDATE Cart SET updatedAt = GETDATE() WHERE userId = @userId AND branchId = @branchId;
-      SELECT id FROM Cart WHERE userId = @userId AND branchId = @branchId;
-    `);
-    const cartId = Number(cartRes.recordset?.[0]?.id);
-    if (!cartId) throw new Error('Không thể khởi tạo giỏ hàng cho tài khoản');
+  await withRequiredCloudPool(async (pool) => {
+    await ensureCartTables(pool);
 
-    const delReq = new sql.Request(transaction);
-    delReq.input('cartId', sql.Int, cartId);
-    await delReq.query('DELETE FROM CartItems WHERE cartId = @cartId');
-
-    for (const item of items) {
-      const insReq = new sql.Request(transaction);
-      insReq.input('cartId', sql.Int, cartId);
-      insReq.input('cartItemId', sql.NVarChar(255), item.cartItemId);
-      insReq.input('productId', sql.Int, item.productId);
-      insReq.input('quantity', sql.Int, item.quantity);
-      insReq.input('selectedToppings', sql.NVarChar(sql.MAX), JSON.stringify(item.selectedToppings || []));
-      insReq.input('note', sql.NVarChar(500), item.note || null);
-      await insReq.query(`
-        INSERT INTO CartItems (cartId, cartItemId, productId, quantity, selectedToppings, note)
-        VALUES (@cartId, @cartItemId, @productId, @quantity, @selectedToppings, @note)
-      `);
-    }
-
-    await transaction.commit();
-  } catch (err) {
+    const transaction = new sql.Transaction(pool);
+    await transaction.begin();
     try {
-      await transaction.rollback();
-    } catch {
-      // ignore rollback errors
+      const cartReq = new sql.Request(transaction);
+      cartReq.input('userId', sql.Int, userId);
+      cartReq.input('branchId', sql.Int, safeBranch);
+      const cartRes = await cartReq.query(`
+        IF NOT EXISTS (SELECT 1 FROM Cart WITH (UPDLOCK, HOLDLOCK) WHERE userId = @userId AND branchId = @branchId)
+          INSERT INTO Cart (userId, branchId) VALUES (@userId, @branchId);
+        UPDATE Cart SET updatedAt = GETDATE() WHERE userId = @userId AND branchId = @branchId;
+        SELECT id FROM Cart WHERE userId = @userId AND branchId = @branchId;
+      `);
+      const cartId = Number(cartRes.recordset?.[0]?.id);
+      if (!cartId) throw new Error('Không thể khởi tạo giỏ hàng cho tài khoản');
+
+      const delReq = new sql.Request(transaction);
+      delReq.input('cartId', sql.Int, cartId);
+      await delReq.query('DELETE FROM CartItems WHERE cartId = @cartId');
+
+      for (const item of items) {
+        const insReq = new sql.Request(transaction);
+        insReq.input('cartId', sql.Int, cartId);
+        insReq.input('cartItemId', sql.NVarChar(255), item.cartItemId);
+        insReq.input('productId', sql.Int, item.productId);
+        insReq.input('quantity', sql.Int, item.quantity);
+        insReq.input('selectedToppings', sql.NVarChar(sql.MAX), JSON.stringify(item.selectedToppings || []));
+        insReq.input('note', sql.NVarChar(500), item.note || null);
+        await insReq.query(`
+          INSERT INTO CartItems (cartId, cartItemId, productId, quantity, selectedToppings, note)
+          VALUES (@cartId, @cartItemId, @productId, @quantity, @selectedToppings, @note)
+        `);
+      }
+
+      await transaction.commit();
+    } catch (err) {
+      try {
+        await transaction.rollback();
+      } catch {
+        // ignore rollback errors
+      }
+      throw err;
     }
-    throw err;
-  }
+  });
 }
 
 // ==========================================

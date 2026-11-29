@@ -13,6 +13,7 @@ import { formatVND } from '@/lib/utils';
 interface Props {
   value: string;
   onChange: (address: string) => void;
+  onPlaceIdChange?: (placeId: string | null) => void;
   onDistanceCalculated?: (result: DistanceCalculationResult | null) => void;
   onCalculatingChange?: (isCalculating: boolean) => void;
   placeholder?: string;
@@ -25,6 +26,7 @@ interface Props {
 export default function AddressAutocompleteInput({
   value,
   onChange,
+  onPlaceIdChange,
   onDistanceCalculated,
   onCalculatingChange,
   placeholder = 'Nhập số nhà, tên đường, phường/xã...',
@@ -56,6 +58,11 @@ export default function AddressAutocompleteInput({
   const onCalculatingChangeRef = useRef(onCalculatingChange);
   useEffect(() => {
     onCalculatingChangeRef.current = onCalculatingChange;
+  });
+
+  const onPlaceIdChangeRef = useRef(onPlaceIdChange);
+  useEffect(() => {
+    onPlaceIdChangeRef.current = onPlaceIdChange;
   });
 
   // Calculate distance helper
@@ -103,6 +110,7 @@ export default function AddressAutocompleteInput({
     if (!trimmed) {
       setDistanceInfo(null);
       lastCalculatedKeyRef.current = '';
+      if (onPlaceIdChangeRef.current) onPlaceIdChangeRef.current(null);
       if (onDistanceCalculatedRef.current) onDistanceCalculatedRef.current(null);
       return;
     }
@@ -151,6 +159,7 @@ export default function AddressAutocompleteInput({
     const text = e.target.value;
     setInputValue(text);
     onChange(text);
+    if (onPlaceIdChangeRef.current) onPlaceIdChangeRef.current(null);
     setSelectedIndex(-1);
 
     if (debounceTimerRef.current) {
@@ -215,6 +224,7 @@ export default function AddressAutocompleteInput({
     lastCalculatedKeyRef.current = calcKey;
     setInputValue(selected);
     onChange(selected);
+    if (onPlaceIdChangeRef.current) onPlaceIdChangeRef.current(p.place_id || null);
     setIsOpen(false);
     setPredictions([]);
     setSelectedIndex(-1);
@@ -227,6 +237,7 @@ export default function AddressAutocompleteInput({
     if (calcDebounceTimerRef.current) clearTimeout(calcDebounceTimerRef.current);
     setInputValue('');
     onChange('');
+    if (onPlaceIdChangeRef.current) onPlaceIdChangeRef.current(null);
     setPredictions([]);
     setIsOpen(false);
     setDistanceInfo(null);

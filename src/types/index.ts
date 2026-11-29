@@ -219,6 +219,7 @@ export interface GroupOrder {
   code: string;
   hostName: string;
   hostUserId?: number | null;
+  branchId?: number;
   status: 'active' | 'locked' | 'completed' | 'cancelled';
   orderCode?: string | null;
   members: GroupMember[];

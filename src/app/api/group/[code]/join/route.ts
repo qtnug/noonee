@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { joinGroupOrder } from '@/lib/db';
+import { joinGroupOrder, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,9 +38,15 @@ export async function POST(
       throw authErr;
     }
 
-    const body = await request.json();
-    const name = (body.name || authUser.username || '').trim();
-    const memberId = body.memberId || undefined;
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+    }
+
+    const name = sanitizeText(body?.name || authUser.fullName || authUser.username || '', 80);
+    const memberId = typeof body?.memberId === 'string' ? body.memberId.trim().slice(0, 80) : undefined;
     const userId = authUser.id;
 
     if (!name) {
@@ -51,9 +58,10 @@ export async function POST(
 
     const result = await joinGroupOrder(code, name, userId, memberId);
     if (!result.success) {
+      const status = result.notFound ? 404 : result.status || 400;
       return NextResponse.json(
         { success: false, message: result.message },
-        { status: 400 }
+        { status }
       );
     }
 
@@ -65,6 +73,12 @@ export async function POST(
     });
   } catch (error: any) {
     console.error('Error joining group order:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi tham gia nhóm' },
       { status: 500 }

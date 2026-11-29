@@ -73,7 +73,7 @@ function LoginContent() {
         body: JSON.stringify({ username: username.trim(), password, hp_bot_trap: hpBotTrap }),
       });
       const data = await res.json();
-      if (!data.success) {
+      if (!res.ok || !data.success) {
         throw new Error(data.message || 'Đăng nhập không thành công');
       }
 
@@ -124,12 +124,12 @@ function LoginContent() {
         }),
       });
       const data = await res.json();
-      if (!data.success) {
+      if (!res.ok || !data.success) {
         throw new Error(data.message || 'Đăng ký không thành công');
       }
 
       login(data.user);
-      router.push('/');
+      router.push(safeRedirect || '/');
     } catch (err: any) {
       setErrorMsg(err.message || 'Lỗi đăng ký');
     } finally {

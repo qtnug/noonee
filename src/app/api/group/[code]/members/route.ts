@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { removeGroupMember } from '@/lib/db';
+import { getGroupOrderByCode, removeGroupMember, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -17,8 +17,6 @@ export async function POST(
       );
     }
 
-    const body = await request.json();
-    const { memberIdToRemove, requesterMemberId } = body;
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -28,10 +26,24 @@ export async function POST(
       }
       throw authErr;
     }
-    const { getGroupOrderByCode } = await import('@/lib/db');
+
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ success: false, message: 'Dữ liệu JSON không hợp lệ' }, { status: 400 });
+    }
+    const { memberIdToRemove, requesterMemberId } = body || {};
+
     const group = await getGroupOrderByCode(code);
-    const requester = group?.members.find(m => m.userId === authUser.id);
-    if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) return NextResponse.json({ success: false, message: 'Không có quyền xóa thành viên' }, { status: 403 });
+    if (!group) {
+      return NextResponse.json({ success: false, message: 'Không tìm thấy nhóm đặt đơn này' }, { status: 404 });
+    }
+
+    const requester = group.members.find(m => m.userId === authUser.id);
+    if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) {
+      return NextResponse.json({ success: false, message: 'Không có quyền xóa thành viên' }, { status: 403 });
+    }
 
     if (!memberIdToRemove) {
       return NextResponse.json(
@@ -40,11 +52,12 @@ export async function POST(
       );
     }
 
-    const res = await removeGroupMember(code, memberIdToRemove, requester.id);
+    const res = await removeGroupMember(code, String(memberIdToRemove), requester.id);
     if (!res.success) {
+      const status = res.notFound ? 404 : res.status || 400;
       return NextResponse.json(
         { success: false, message: res.message },
-        { status: 400 }
+        { status }
       );
     }
 
@@ -55,6 +68,12 @@ export async function POST(
     });
   } catch (error: any) {
     console.error('Error removing group member:', error);
+    if (isDatabaseError(error)) {
+      return NextResponse.json(
+        { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, message: 'Đã xảy ra lỗi khi xóa thành viên' },
       { status: 500 }

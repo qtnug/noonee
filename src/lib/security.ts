@@ -6,7 +6,7 @@
  * - Input sanitization
  */
 
-import { blacklistIp } from './rateLimit';
+import { blacklistIp } from './rateLimit.ts';
 
 export interface HoneypotResult {
   isBot: boolean;
@@ -184,4 +184,4 @@ export function sanitizeText(val: any, maxLength: number = 2000): string {
   return str.trim();
 }
 
-export { hasValidImageMagicBytes } from './imageValidation';
+export { hasValidImageMagicBytes } from './imageValidation.ts';

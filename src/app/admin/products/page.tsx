@@ -22,9 +22,11 @@ import { Product, Category, ProductTopping } from '@/types';
 import { formatVND } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { useAdminBranch } from '@/context/AdminBranchContext';
+import { useToast } from '@/context/ToastContext';
 
 export default function AdminProductsPage() {
   const { isAdmin } = useAuth();
+  const toast = useToast();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +63,7 @@ export default function AdminProductsPage() {
   const [newTopName, setNewTopName] = useState('');
   const [newTopPrice, setNewTopPrice] = useState<number>(10000);
   const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const handleAddCustomTopping = () => {
     if (!newTopName.trim()) return;
@@ -139,6 +142,7 @@ export default function AdminProductsPage() {
 
   const openAddModal = () => {
     setEditingProduct(null);
+    setFormError('');
     setFormName('');
     setFormPrice(50000);
     setFormPrepTime(15);
@@ -156,6 +160,7 @@ export default function AdminProductsPage() {
 
   const openEditModal = (p: Product) => {
     setEditingProduct(p);
+    setFormError('');
     setFormName(p.name);
     setFormCategoryId(p.categoryId);
     setFormBranchId(p.branchId !== undefined && p.branchId !== null ? Number(p.branchId) : null);
@@ -173,47 +178,45 @@ export default function AdminProductsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
     setIsSaving(true);
     try {
-      if (editingProduct) {
-        await fetch(`/api/products/${editingProduct.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: formName,
-            categoryId: formCategoryId,
-            branchId: formBranchId,
-            price: formPrice,
-            prepTime: formPrepTime || 15,
-            image: formImage,
-            description: formDesc,
-            isAvailable: formAvailable,
-            isFeatured: formFeatured,
-            toppings: formToppings,
-          }),
-        });
-      } else {
-        await fetch('/api/products', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: formName,
-            categoryId: formCategoryId,
-            branchId: formBranchId,
-            price: formPrice,
-            prepTime: formPrepTime || 15,
-            image: formImage,
-            description: formDesc,
-            isAvailable: formAvailable,
-            isFeatured: formFeatured,
-            toppings: formToppings,
-          }),
-        });
+      const payload = {
+        name: formName,
+        categoryId: formCategoryId,
+        branchId: formBranchId,
+        price: formPrice,
+        prepTime: formPrepTime || 15,
+        image: formImage,
+        description: formDesc,
+        isAvailable: formAvailable,
+        isFeatured: formFeatured,
+        toppings: formToppings,
+      };
+      const res = editingProduct
+        ? await fetch(`/api/products/${editingProduct.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+        : await fetch('/api/products', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'Không thể lưu thông tin món ăn');
       }
+
       setIsModalOpen(false);
-      fetchData();
-    } catch (err) {
+      toast.success(editingProduct ? 'Đã cập nhật món ăn thành công' : 'Đã thêm món ăn mới thành công');
+      await fetchData();
+    } catch (err: any) {
       console.error(err);
+      const msg = err?.message || 'Có lỗi xảy ra khi lưu món ăn';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setIsSaving(false);
     }
@@ -222,23 +225,38 @@ export default function AdminProductsPage() {
   const handleDelete = async (id: number) => {
     if (!confirm('Bạn có chắc chắn muốn xóa món ăn này không?')) return;
     try {
-      await fetch(`/api/products/${id}`, { method: 'DELETE' });
-      fetchData();
-    } catch (e) {
+      const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || 'Không thể xóa món ăn');
+        return;
+      }
+      toast.success('Đã xóa món ăn thành công');
+      await fetchData();
+    } catch (e: any) {
       console.error(e);
+      toast.error(e?.message || 'Có lỗi xảy ra khi xóa món ăn');
     }
   };
 
   const handleToggleAvailable = async (product: Product) => {
     try {
-      await fetch(`/api/products/${product.id}`, {
+      const nextAvailable = !product.isAvailable;
+      const res = await fetch(`/api/products/${product.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isAvailable: !product.isAvailable }),
+        body: JSON.stringify({ isAvailable: nextAvailable }),
       });
-      fetchData();
-    } catch (e) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        toast.error(data?.message || 'Không thể cập nhật trạng thái phục vụ');
+        return;
+      }
+      toast.success(nextAvailable ? `Đã bật phục vụ "${product.name}"` : `Đã tạm ngưng "${product.name}"`);
+      await fetchData();
+    } catch (e: any) {
       console.error(e);
+      toast.error(e?.message || 'Có lỗi xảy ra khi cập nhật trạng thái món');
     }
   };
 
@@ -760,6 +778,12 @@ export default function AdminProductsPage() {
             </div>
 
             <form onSubmit={handleSave} className="space-y-4 text-[13px]">
+              {formError && (
+                <div className="p-3 bg-[#fff1f2] border border-[#fecdd3] text-[#A30029] rounded-[6px] text-[12px] font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
               <div className="space-y-1">
                 <label className="font-medium text-[#181d26]">Tên món ăn *</label>
                 <input

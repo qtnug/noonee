@@ -22,6 +22,14 @@ import { useBranch } from '@/context/BranchContext';
 
 const ITEMS_PER_PAGE = 8; // 4 cột x 2 dòng = 8 món mỗi trang
 
+function parseValidCategoryId(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 function MenuPageContent() {
   const { user } = useAuth();
   const { currentBranch } = useBranch();
@@ -30,11 +38,12 @@ function MenuPageContent() {
   const initialCombo = searchParams.get('combo') === 'true';
   const initialSearch = searchParams.get('search') || '';
   const initialDeal = searchParams.get('deal') === 'true';
+  const initialCoupon = searchParams.get('coupon') || '';
 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<number | null>(
-    initialCategory ? parseInt(initialCategory) : null
+    () => parseValidCategoryId(initialCategory)
   );
   const [onlyDeals, setOnlyDeals] = useState(initialDeal);
   const [searchQuery, setSearchQuery] = useState(initialSearch);
@@ -43,6 +52,7 @@ function MenuPageContent() {
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [showGuestPrompt, setShowGuestPrompt] = useState(false);
+  const [restoredCouponCode, setRestoredCouponCode] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -95,14 +105,32 @@ function MenuPageContent() {
   }, []);
 
   useEffect(() => {
-    if (initialCategory) setSelectedCategory(parseInt(initialCategory));
-    else if (initialCombo && categories.length > 0) {
-      const comboCat = categories.find((c) => c.slug === 'combo-gia-uu-dai' || c.name.toLowerCase().includes('combo'));
+    if (initialCategory) {
+      setSelectedCategory(parseValidCategoryId(initialCategory));
+    } else if (!initialCombo) {
+      setSelectedCategory(null);
+    }
+    setSearchQuery(initialSearch);
+    setOnlyDeals(initialDeal);
+  }, [initialCategory, initialCombo, initialSearch, initialDeal]);
+
+  useEffect(() => {
+    if (!initialCategory && initialCombo && categories.length > 0) {
+      const comboCat = categories.find(
+        (c) => c.slug === 'combo-gia-uu-dai' || c.name.toLowerCase().includes('combo')
+      );
       if (comboCat) setSelectedCategory(comboCat.id);
     }
-    if (initialSearch) setSearchQuery(initialSearch);
-    if (initialDeal) setOnlyDeals(true);
-  }, [initialCategory, initialCombo, categories, initialSearch, initialDeal]);
+  }, [initialCategory, initialCombo, categories]);
+
+  useEffect(() => {
+    const clean = initialCoupon.trim().toUpperCase();
+    if (!clean) return;
+    try {
+      localStorage.setItem('noonee_restored_coupon', clean);
+    } catch {}
+    setRestoredCouponCode(clean);
+  }, [initialCoupon]);
 
   const branchProductsCount = useMemo(() => {
     return products.filter(
@@ -130,8 +158,8 @@ function MenuPageContent() {
       const q = searchQuery.toLowerCase().trim();
       list = list.filter(
         (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q)
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.description || '').toLowerCase().includes(q)
       );
     }
 
@@ -208,6 +236,37 @@ function MenuPageContent() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+        {restoredCouponCode && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Tag className="w-4 h-4" />
+              </div>
+              <div className="text-[13px] text-emerald-950">
+                <span>
+                  Mã ưu đãi <strong className="font-mono text-[#A30029]">{restoredCouponCode}</strong> đã được lưu và sẽ tự động áp dụng khi bạn thanh toán!
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+              <Link
+                href="/checkout"
+                className="px-3.5 py-1.5 bg-[#A30029] hover:bg-[#850021] text-white text-xs font-semibold rounded-lg transition"
+              >
+                Đến thanh toán
+              </Link>
+              <button
+                type="button"
+                onClick={() => setRestoredCouponCode(null)}
+                className="p-1.5 text-emerald-700 hover:text-emerald-950 rounded-lg hover:bg-emerald-100 transition cursor-pointer"
+                aria-label="Đóng thông báo mã giảm giá"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Early Login Promotion Banner for Guests (STT 11) */}
         {!user && showGuestPrompt && (
           <div className="bg-gradient-to-r from-red-50 via-rose-50 to-amber-50 border border-red-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm animate-in fade-in duration-300">

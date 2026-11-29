@@ -77,3 +77,90 @@ export function computeDineInLinePrice(
   }
   return { unitPrice: Math.max(0, Number(product.price) || 0) + extra, toppingNames, matchedToppings };
 }
+
+export interface OrderPricingFreeshipCouponInput {
+  code?: string | null;
+  discountValue?: number | null;
+  discountAmount?: number | null;
+}
+
+export interface OrderPricingInput {
+  subtotal: number;
+  baseShippingFee: number;
+  memberShippingDiscount?: number;
+  foodCouponDiscount?: number;
+  groupDiscountAmount?: number;
+  freeshipCoupon?: OrderPricingFreeshipCouponInput | null;
+  walletBalance?: number;
+  useWallet?: boolean;
+}
+
+export interface OrderPricingResult {
+  subtotal: number;
+  baseShippingFee: number;
+  memberShippingDiscount: number;
+  shippingFeeAfterMember: number;
+  isFullFreeship: boolean;
+  freeshipCouponDiscount: number;
+  finalShippingFee: number;
+  foodCouponDiscount: number;
+  groupDiscountAmount: number;
+  totalFoodDiscount: number;
+  totalBeforeWallet: number;
+  walletDeduction: number;
+  finalTotal: number;
+  isFullyPaidByWallet: boolean;
+}
+
+/**
+ * Shared pure checkout & server order pricing calculator.
+ * Ensures client (checkout/page.tsx) and server (POST /api/orders) compute identical totals.
+ */
+export function calculateOrderPricing(input: OrderPricingInput): OrderPricingResult {
+  const subtotal = Math.max(0, Math.round(Number(input.subtotal) || 0));
+  const baseShippingFee = Math.max(0, Math.round(Number(input.baseShippingFee) || 0));
+  const rawMemberShippingDiscount = Math.max(0, Math.round(Number(input.memberShippingDiscount) || 0));
+  const memberShippingDiscount = Math.min(baseShippingFee, rawMemberShippingDiscount);
+  const shippingFeeAfterMember = Math.max(0, baseShippingFee - memberShippingDiscount);
+
+  const freeship = input.freeshipCoupon ?? null;
+  const isFullFreeship = Boolean(
+    freeship &&
+      (String(freeship.code || '').trim().toUpperCase() === 'FREESHIP' ||
+        (Number(freeship.discountValue) || 0) <= 0)
+  );
+  const freeshipCouponDiscount = !freeship
+    ? 0
+    : isFullFreeship
+      ? shippingFeeAfterMember
+      : Math.min(shippingFeeAfterMember, Math.max(0, Math.round(Number(freeship.discountAmount) || 0)));
+  const finalShippingFee = Math.max(0, shippingFeeAfterMember - freeshipCouponDiscount);
+
+  const foodCouponDiscount = Math.max(0, Math.round(Number(input.foodCouponDiscount) || 0));
+  const groupDiscountAmount = Math.max(0, Math.round(Number(input.groupDiscountAmount) || 0));
+  const totalFoodDiscount = Math.min(subtotal, foodCouponDiscount + groupDiscountAmount);
+
+  const totalBeforeWallet = Math.max(0, subtotal - totalFoodDiscount) + finalShippingFee;
+  const availableWallet = Math.max(0, Math.round(Number(input.walletBalance) || 0));
+  const walletDeduction =
+    input.useWallet && availableWallet > 0 ? Math.min(availableWallet, totalBeforeWallet) : 0;
+  const finalTotal = Math.max(0, totalBeforeWallet - walletDeduction);
+  const isFullyPaidByWallet = Boolean(input.useWallet && walletDeduction > 0 && finalTotal === 0);
+
+  return {
+    subtotal,
+    baseShippingFee,
+    memberShippingDiscount,
+    shippingFeeAfterMember,
+    isFullFreeship,
+    freeshipCouponDiscount,
+    finalShippingFee,
+    foodCouponDiscount,
+    groupDiscountAmount,
+    totalFoodDiscount,
+    totalBeforeWallet,
+    walletDeduction,
+    finalTotal,
+    isFullyPaidByWallet,
+  };
+}

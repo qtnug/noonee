@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { Product, CartItem, ProductTopping } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { useBranch } from '@/context/BranchContext';
+import { useToast } from '@/context/ToastContext';
 import {
   generateCartItemId,
   normalizeCartItem,
@@ -29,7 +30,12 @@ interface CartContextType {
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
   isLoaded: boolean;
+  syncError: string | null;
 }
+
+type QueuedSyncOp =
+  | { kind: 'put'; payload: string; scopeKey: string; epoch: number }
+  | { kind: 'delete'; branchId: number; emptyPayload: string; scopeKey: string; epoch: number };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
@@ -54,7 +60,7 @@ function readGuestCart(branchId: number): CartItem[] {
             (i) => isProductAvailableAtBranch(i.product, 1)
           );
           const validForB2 = (parsedLegacy.map(normalizeCartItem).filter(Boolean) as CartItem[]).filter(
-            (i) => i.product.branchId === 2
+            (i) => isProductAvailableAtBranch(i.product, 2)
           );
           if (validForB1.length > 0) localStorage.setItem(guestCartKey(1), JSON.stringify(validForB1));
           if (validForB2.length > 0) localStorage.setItem(guestCartKey(2), JSON.stringify(validForB2));
@@ -121,6 +127,7 @@ function parseServerItems(data: unknown, branchId: number): CartItem[] {
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
   const { currentBranch, isBranchReady } = useBranch();
+  const toast = useToast();
   const userId = user?.id ?? null;
   const branchId = normalizeBranchId(currentBranch?.id);
   const scopeKey = `${userId ?? 'guest'}_${branchId}`;
@@ -129,12 +136,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [serverSyncReady, setServerSyncReady] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const loadedScopeRef = useRef<string | undefined>(undefined);
   const prevUserIdRef = useRef<number | null | undefined>(undefined);
   const lastSyncedPayloadRef = useRef<string>('');
   const inFlightSyncRef = useRef<boolean>(false);
-  const queuedSyncRef = useRef<{ payload: string; scopeKey: string } | null>(null);
+  const queuedSyncRef = useRef<QueuedSyncOp | null>(null);
+  const syncEpochRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   async function flushSyncQueue() {
     if (inFlightSyncRef.current) return;
@@ -143,20 +153,80 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     queuedSyncRef.current = null;
     inFlightSyncRef.current = true;
+    const MAX_RETRIES = 2;
+
     try {
-      const res = await fetch('/api/cart', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: next.payload,
-        keepalive: true,
-      });
-      const data = await res.json().catch(() => null);
-      if (data?.success && loadedScopeRef.current === next.scopeKey) {
-        lastSyncedPayloadRef.current = next.payload;
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        if (syncEpochRef.current !== next.epoch || loadedScopeRef.current !== next.scopeKey) {
+          return;
+        }
+
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        try {
+          const res =
+            next.kind === 'delete'
+              ? await fetch(`/api/cart?branchId=${next.branchId}`, {
+                  method: 'DELETE',
+                  keepalive: true,
+                  signal: controller.signal,
+                })
+              : await fetch('/api/cart', {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: next.payload,
+                  keepalive: true,
+                  signal: controller.signal,
+                });
+
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success) {
+            if (syncEpochRef.current === next.epoch && loadedScopeRef.current === next.scopeKey) {
+              lastSyncedPayloadRef.current = next.kind === 'put' ? next.payload : next.emptyPayload;
+              setSyncError(null);
+            }
+            return;
+          }
+
+          if (res.status === 400 || res.status === 401 || res.status === 403 || attempt === MAX_RETRIES) {
+            if (syncEpochRef.current === next.epoch && loadedScopeRef.current === next.scopeKey) {
+              const msg =
+                data?.message ||
+                (next.kind === 'delete'
+                  ? 'Không thể xóa giỏ hàng trên máy chủ. Vui lòng thử lại.'
+                  : 'Không thể đồng bộ giỏ hàng lên máy chủ. Vui lòng kiểm tra kết nối.');
+              setSyncError(msg);
+              toast.error(msg);
+            }
+            return;
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError') {
+            return;
+          }
+          if (attempt === MAX_RETRIES) {
+            console.error('Không thể đồng bộ giỏ hàng lên tài khoản:', err);
+            if (syncEpochRef.current === next.epoch && loadedScopeRef.current === next.scopeKey) {
+              const msg =
+                next.kind === 'delete'
+                  ? 'Không thể xóa giỏ hàng trên máy chủ. Vui lòng thử lại.'
+                  : 'Không thể đồng bộ giỏ hàng lên máy chủ. Vui lòng kiểm tra kết nối.';
+              setSyncError(msg);
+              toast.error(msg);
+            }
+            return;
+          }
+        }
+
+        // Wait briefly before retrying if no newer operation superseded this epoch
+        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        if (queuedSyncRef.current) {
+          return;
+        }
       }
-    } catch (err) {
-      console.error('Không thể lưu giỏ hàng lên tài khoản:', err);
     } finally {
+      abortControllerRef.current = null;
       inFlightSyncRef.current = false;
       if (queuedSyncRef.current) {
         void flushSyncQueue();
@@ -165,7 +235,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }
 
   function scheduleServerSync(payload: string, targetScopeKey: string) {
-    queuedSyncRef.current = { payload, scopeKey: targetScopeKey };
+    syncEpochRef.current += 1;
+    const epoch = syncEpochRef.current;
+    abortControllerRef.current?.abort();
+    queuedSyncRef.current = { kind: 'put', payload, scopeKey: targetScopeKey, epoch };
     void flushSyncQueue();
   }
 
@@ -177,8 +250,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const prevUserId = prevUserIdRef.current;
     prevUserIdRef.current = userId;
     loadedScopeRef.current = scopeKey;
+    syncEpochRef.current += 1;
+    abortControllerRef.current?.abort();
     lastSyncedPayloadRef.current = '';
     queuedSyncRef.current = null;
+    setSyncError(null);
     setServerSyncReady(false);
 
     // Khách vãng lai: nạp giỏ hàng riêng của cơ sở đang chọn
@@ -207,11 +283,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 body: toServerPayload(guestItems, branchId),
               })
             : await fetch(`/api/cart?branchId=${branchId}`, { cache: 'no-store' });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
 
         if (loadedScopeRef.current !== scopeKey) return;
 
-        if (data?.success) {
+        if (res.ok && data?.success) {
           const items = parseServerItems(data.data, branchId);
           lastSyncedPayloadRef.current = toServerPayload(items, branchId);
           setCart(items);
@@ -356,10 +432,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     if (typeof userId === 'number' && serverSyncReady) {
       const emptyPayload = toServerPayload([], branchId);
       lastSyncedPayloadRef.current = emptyPayload;
-      queuedSyncRef.current = null;
-      fetch(`/api/cart?branchId=${branchId}`, { method: 'DELETE', keepalive: true }).catch((err) =>
-        console.error('Không thể xóa giỏ hàng trên tài khoản:', err)
-      );
+      syncEpochRef.current += 1;
+      const epoch = syncEpochRef.current;
+      abortControllerRef.current?.abort();
+      queuedSyncRef.current = {
+        kind: 'delete',
+        branchId,
+        emptyPayload,
+        scopeKey,
+        epoch,
+      };
+      void flushSyncQueue();
     }
   };
 
@@ -391,6 +474,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         isCartOpen,
         setIsCartOpen,
         isLoaded,
+        syncError,
       }}
     >
       {children}

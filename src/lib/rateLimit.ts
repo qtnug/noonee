@@ -49,10 +49,14 @@ export function blacklistIp(
   durationMs: number = 24 * 60 * 60 * 1000
 ): void {
   const cleanIp = ip.trim();
+  const normalizedLower = cleanIp.toLowerCase();
   if (
     !cleanIp ||
     (process.env.NODE_ENV !== 'production' &&
-      (cleanIp === '127.0.0.1' || cleanIp === 'localhost' || cleanIp === '::1'))
+      (normalizedLower === '127.0.0.1' ||
+        normalizedLower === 'localhost' ||
+        normalizedLower === '::1' ||
+        normalizedLower === '::ffff:127.0.0.1'))
   ) {
     return; // Do not ban loopback in dev
   }
@@ -90,6 +94,45 @@ export function isIpBlacklisted(ip: string): { blacklisted: boolean; reason?: st
   };
 }
 
+function isLikelyBareIp(candidate: string): boolean {
+  const s = candidate.trim();
+  if (!s) return false;
+  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return true;
+  if (s.includes(':')) {
+    const withoutZone = s.split('%')[0];
+    if (/^[0-9a-fA-F:.]+$/.test(withoutZone)) {
+      const colonCount = (withoutZone.match(/:/g) || []).length;
+      if (colonCount >= 2 && colonCount <= 7) {
+        if (withoutZone.includes('::')) {
+          if (withoutZone.indexOf('::') === withoutZone.lastIndexOf('::')) {
+            return true;
+          }
+        } else {
+          const parts = withoutZone.split(':');
+          const hasTrailingIpv4 = parts[parts.length - 1].includes('.');
+          if ((parts.length === 8 && !hasTrailingIpv4) || (parts.length === 7 && hasTrailingIpv4)) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Edge-Runtime-safe IP extraction from rate limit keys like "login:2001:db8::1", "order:127.0.0.1", or bare "::1".
+ */
+export function extractIpFromRateLimitKey(identifier: string): string {
+  const clean = (identifier || '').trim();
+  if (!clean) return '';
+  if (isLikelyBareIp(clean)) return clean;
+  const firstColon = clean.indexOf(':');
+  if (firstColon === -1) return clean;
+  const candidate = clean.slice(firstColon + 1).trim();
+  return candidate || clean;
+}
+
 /**
  * Check if a request exceeds the allowed rate limit
  * @param identifier - Key identifier (e.g., client IP or endpoint:IP)
@@ -110,7 +153,7 @@ export function checkRateLimit(
   reason?: string;
 } {
   // Check if identifier contains an IP that is blacklisted
-  const rawIp = identifier.includes(':') ? identifier.split(':').pop() || identifier : identifier;
+  const rawIp = extractIpFromRateLimitKey(identifier);
   const blStatus = isIpBlacklisted(rawIp);
   if (blStatus.blacklisted) {
     return {
