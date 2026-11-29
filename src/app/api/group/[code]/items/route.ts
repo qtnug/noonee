@@ -3,6 +3,7 @@ import { getGroupOrderByCode, updateGroupMemberItem, getProducts, isDatabaseErro
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 import { computeDineInLinePrice } from '@/lib/orderRules';
+import { parseGroupItemQuantity } from '@/lib/groupOrder';
 import { sanitizeText } from '@/lib/security';
 import { normalizeBranchId } from '@/lib/cartUtils';
 
@@ -107,16 +108,23 @@ export async function POST(
         );
       }
 
+      const qtyCheck = parseGroupItemQuantity('add', itemPayload.quantity);
+      if (!qtyCheck.ok) {
+        return NextResponse.json({ success: false, message: qtyCheck.message }, { status: 400 });
+      }
       const { unitPrice, matchedToppings } = computeDineInLinePrice(genuineProd, itemPayload.toppings);
       itemPayload.price = unitPrice;
       itemPayload.toppings = matchedToppings;
       itemPayload.productName = genuineProd.name;
-      itemPayload.quantity = Math.max(1, Math.min(99, Math.floor(Number(itemPayload.quantity || 1))));
+      itemPayload.quantity = qtyCheck.quantity;
       itemPayload.note = itemPayload.note ? sanitizeText(String(itemPayload.note), 150) : '';
     }
-    if (action === 'update_qty' && itemPayload.quantity !== undefined) {
-      const q = Math.floor(Number(itemPayload.quantity));
-      itemPayload.quantity = q <= 0 ? 0 : Math.min(99, q);
+    if (action === 'update_qty') {
+      const qtyCheck = parseGroupItemQuantity('update_qty', itemPayload.quantity);
+      if (!qtyCheck.ok) {
+        return NextResponse.json({ success: false, message: qtyCheck.message }, { status: 400 });
+      }
+      itemPayload.quantity = qtyCheck.quantity;
     }
 
     const result = await updateGroupMemberItem(code, String(memberId), action, itemPayload, requester.id);

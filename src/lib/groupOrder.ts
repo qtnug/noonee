@@ -3,6 +3,37 @@ import type { GroupOrder } from '@/types';
 export const MIN_GROUP_MEMBERS = 2;
 export const MAX_GROUP_MEMBERS = 10;
 
+export function parseGroupItemQuantity(
+  action: 'add' | 'remove' | 'update_qty',
+  rawQuantity: unknown
+): { ok: true; quantity: number } | { ok: false; message: string } {
+  if (action === 'remove') {
+    return { ok: true, quantity: 0 };
+  }
+  if (action === 'add' && rawQuantity === undefined) {
+    return { ok: true, quantity: 1 };
+  }
+  if (
+    rawQuantity === undefined ||
+    rawQuantity === null ||
+    typeof rawQuantity === 'boolean' ||
+    (typeof rawQuantity === 'string' && rawQuantity.trim() === '')
+  ) {
+    return { ok: false, message: 'Số lượng món không hợp lệ' };
+  }
+  const parsed = Number(rawQuantity);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    return { ok: false, message: 'Số lượng món không hợp lệ' };
+  }
+  if (action === 'add') {
+    if (parsed < 1) {
+      return { ok: false, message: 'Số lượng món phải lớn hơn hoặc bằng 1' };
+    }
+    return { ok: true, quantity: Math.min(99, parsed) };
+  }
+  return { ok: true, quantity: parsed <= 0 ? 0 : Math.min(99, parsed) };
+}
+
 /**
  * Calculate group discount according to requirements:
  * - 3 people: 2%

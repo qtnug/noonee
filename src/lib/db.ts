@@ -3754,7 +3754,17 @@ export async function updateGroupMemberItem(
       if (!itemData.productId || !itemData.productName || itemData.price === undefined || itemData.price === null) {
         return { ok: false, payload: { success: false, status: 400, message: 'Dữ liệu món ăn không hợp lệ' } };
       }
-      const qty = Math.max(1, Math.min(99, Math.floor(Number(itemData.quantity || 1))));
+      const rawQty = itemData.quantity === undefined ? 1 : itemData.quantity;
+      const parsedQty =
+        rawQty === null ||
+        typeof rawQty === 'boolean' ||
+        (typeof rawQty === 'string' && String(rawQty).trim() === '')
+          ? NaN
+          : Number(rawQty);
+      if (!Number.isFinite(parsedQty) || !Number.isInteger(parsedQty) || parsedQty < 1) {
+        return { ok: false, payload: { success: false, status: 400, message: 'Số lượng món không hợp lệ.' } };
+      }
+      const qty = Math.min(99, Math.floor(parsedQty));
       const toppingsStr = typeof itemData.toppings === 'string' ? itemData.toppings : JSON.stringify(itemData.toppings || []);
       const noteStr = (itemData.note || '').trim();
 
@@ -3789,9 +3799,20 @@ export async function updateGroupMemberItem(
       if (!itemData.itemId) {
         return { ok: false, payload: { success: false, status: 400, message: 'Thiếu mã món cần cập nhật' } };
       }
+      const rawQty = itemData.quantity;
+      const parsedQty =
+        rawQty === undefined ||
+        rawQty === null ||
+        typeof rawQty === 'boolean' ||
+        (typeof rawQty === 'string' && String(rawQty).trim() === '')
+          ? NaN
+          : Number(rawQty);
+      if (!Number.isFinite(parsedQty)) {
+        return { ok: false, payload: { success: false, status: 400, message: 'Số lượng món không hợp lệ.' } };
+      }
       const item = member.items.find(it => it.id === itemData.itemId);
       if (item) {
-        const newQty = Math.min(99, Math.floor(Number(itemData.quantity ?? 0)));
+        const newQty = Math.min(99, Math.floor(parsedQty));
         if (newQty <= 0) {
           member.items = member.items.filter(it => it.id !== itemData.itemId);
         } else {

@@ -112,6 +112,14 @@ export function validateCoupon(
     return { valid: false, message: 'Vui lòng nhập mã giảm giá', discountAmount: 0 };
   }
 
+  if (typeof subtotal !== 'number' || !Number.isFinite(subtotal) || subtotal < 0) {
+    return {
+      valid: false,
+      message: 'Giá trị đơn hàng không hợp lệ.',
+      discountAmount: 0,
+    };
+  }
+
   const coupon = couponsList?.find((c) => c.code.toUpperCase() === code);
   if (!coupon) {
     return {

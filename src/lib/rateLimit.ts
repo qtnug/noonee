@@ -48,10 +48,9 @@ export function blacklistIp(
   reason: string = 'Hành vi tự động quét cào dữ liệu hoặc vi phạm bảo mật',
   durationMs: number = 24 * 60 * 60 * 1000
 ): void {
-  const cleanIp = ip.trim();
-  const normalizedLower = cleanIp.toLowerCase();
+  const normalizedLower = (ip || '').trim().toLowerCase();
   if (
-    !cleanIp ||
+    !normalizedLower ||
     (process.env.NODE_ENV !== 'production' &&
       (normalizedLower === '127.0.0.1' ||
         normalizedLower === 'localhost' ||
@@ -62,20 +61,23 @@ export function blacklistIp(
   }
 
   const now = Date.now();
-  blacklistStore.set(cleanIp, {
+  blacklistStore.set(normalizedLower, {
     bannedAt: now,
     expiresAt: now + durationMs,
     reason,
   });
 
-  console.warn(`[SECURITY ALERT] IP blacklisted: ${cleanIp} | Reason: ${reason} | Duration: ${Math.round(durationMs / 60000)}m`);
+  console.warn(`[SECURITY ALERT] IP blacklisted: ${normalizedLower} | Reason: ${reason} | Duration: ${Math.round(durationMs / 60000)}m`);
 }
 
 /**
  * Check if an IP is currently blacklisted
  */
 export function isIpBlacklisted(ip: string): { blacklisted: boolean; reason?: string; remainingMs?: number } {
-  const cleanIp = ip.trim();
+  const cleanIp = (ip || '').trim().toLowerCase();
+  if (!cleanIp) {
+    return { blacklisted: false };
+  }
   const record = blacklistStore.get(cleanIp);
   if (!record) {
     return { blacklisted: false };
@@ -94,10 +96,18 @@ export function isIpBlacklisted(ip: string): { blacklisted: boolean; reason?: st
   };
 }
 
+function isValidIpv4(candidate: string): boolean {
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(candidate)) return false;
+  return candidate.split('.').every((octet) => {
+    const n = Number(octet);
+    return n >= 0 && n <= 255 && String(n) === octet;
+  });
+}
+
 function isLikelyBareIp(candidate: string): boolean {
   const s = candidate.trim();
   if (!s) return false;
-  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(s)) return true;
+  if (isValidIpv4(s)) return true;
   if (s.includes(':')) {
     const withoutZone = s.split('%')[0];
     if (/^[0-9a-fA-F:.]+$/.test(withoutZone)) {
@@ -105,11 +115,27 @@ function isLikelyBareIp(candidate: string): boolean {
       if (colonCount >= 2 && colonCount <= 7) {
         if (withoutZone.includes('::')) {
           if (withoutZone.indexOf('::') === withoutZone.lastIndexOf('::')) {
-            return true;
+            const [left, right] = withoutZone.split('::');
+            const leftParts = left ? left.split(':') : [];
+            const rightParts = right ? right.split(':') : [];
+            const lastRight = rightParts[rightParts.length - 1] || '';
+            const hasTrailingIpv4 = lastRight.includes('.');
+            if (hasTrailingIpv4 && !isValidIpv4(lastRight)) return false;
+            const hexGroups = [
+              ...leftParts,
+              ...(hasTrailingIpv4 ? rightParts.slice(0, -1) : rightParts),
+            ];
+            if (!hexGroups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return false;
+            const maxGroups = hasTrailingIpv4 ? 6 : 7;
+            return hexGroups.length <= maxGroups;
           }
         } else {
           const parts = withoutZone.split(':');
-          const hasTrailingIpv4 = parts[parts.length - 1].includes('.');
+          const lastPart = parts[parts.length - 1];
+          const hasTrailingIpv4 = lastPart.includes('.');
+          if (hasTrailingIpv4 && !isValidIpv4(lastPart)) return false;
+          const hexGroups = hasTrailingIpv4 ? parts.slice(0, -1) : parts;
+          if (!hexGroups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return false;
           if ((parts.length === 8 && !hasTrailingIpv4) || (parts.length === 7 && hasTrailingIpv4)) {
             return true;
           }
@@ -126,11 +152,15 @@ function isLikelyBareIp(candidate: string): boolean {
 export function extractIpFromRateLimitKey(identifier: string): string {
   const clean = (identifier || '').trim();
   if (!clean) return '';
-  if (isLikelyBareIp(clean)) return clean;
+  if (isLikelyBareIp(clean)) return clean.toLowerCase();
   const firstColon = clean.indexOf(':');
-  if (firstColon === -1) return clean;
+  if (firstColon === -1) return clean.toLowerCase();
+  const prefix = clean.slice(0, firstColon);
   const candidate = clean.slice(firstColon + 1).trim();
-  return candidate || clean;
+  if (/[^0-9a-fA-F]/.test(prefix) || prefix.length > 4 || isLikelyBareIp(candidate)) {
+    return (candidate || clean).toLowerCase();
+  }
+  return clean.toLowerCase();
 }
 
 /**
@@ -167,11 +197,12 @@ export function checkRateLimit(
   }
 
   const now = Date.now();
-  let record = rateLimitStore.get(identifier);
+  const storeKey = (identifier || '').trim().toLowerCase();
+  let record = rateLimitStore.get(storeKey);
 
   if (!record) {
     record = { timestamps: [] };
-    rateLimitStore.set(identifier, record);
+    rateLimitStore.set(storeKey, record);
   }
 
   // Filter out timestamps outside current window

@@ -232,6 +232,8 @@ function CheckoutContent() {
   const memberShippingDiscount = pricing.memberShippingDiscount;
   const freeshipCouponDiscount = pricing.freeshipCouponDiscount;
   const effectiveShippingFee = pricing.finalShippingFee;
+  const displayedGroupDiscount = Math.min(pricing.totalFoodDiscount, pricing.groupDiscountAmount);
+  const displayedFoodCouponDiscount = Math.max(0, pricing.totalFoodDiscount - displayedGroupDiscount);
   const walletDeduction = pricing.walletDeduction;
   const finalTotal = pricing.finalTotal;
   const isFullyCoveredByWallet = pricing.isFullyPaidByWallet;
@@ -643,8 +645,8 @@ function CheckoutContent() {
         }).catch(() => {});
       }
 
-      // Redirect based on payment method
-      if (data.fullyPaidByWallet || isFullyCoveredByWallet) {
+      // Redirect based on authoritative server payment result
+      if (Boolean(data.fullyPaidByWallet)) {
         router.push(`/orders/${data.data.orderCode}`);
       } else if (paymentMethod === 'Sepay') {
         router.push(`/payment/${data.data.orderCode}`);
@@ -1379,10 +1381,10 @@ function CheckoutContent() {
                 )}
 
                 {/* 4. Mã giảm đồ ăn nếu có */}
-                {appliedFoodCoupon && foodDiscountAmount > 0 && (
+                {appliedFoodCoupon && displayedFoodCouponDiscount > 0 && (
                   <div className="flex justify-between text-[#A30029] font-semibold">
                     <span>Mã giảm giá ({appliedFoodCoupon.code}):</span>
-                    <span>-{formatVND(foodDiscountAmount)}</span>
+                    <span>-{formatVND(displayedFoodCouponDiscount)}</span>
                   </div>
                 )}
 
@@ -1393,10 +1395,10 @@ function CheckoutContent() {
                     <span>-{formatVND(memberShippingDiscount)}</span>
                   </div>
                 )}
-                {groupOrder && (groupOrder.discountAmount || 0) > 0 && (
+                {groupOrder && displayedGroupDiscount > 0 && (
                   <div className="flex justify-between text-[#16a34a] font-medium">
                     <span>Giảm giá đơn nhóm ({groupOrder?.discountPercentage}%):</span>
-                    <span>-{formatVND(groupOrder.discountAmount || 0)}</span>
+                    <span>-{formatVND(displayedGroupDiscount)}</span>
                   </div>
                 )}
 

@@ -112,36 +112,48 @@ export interface OrderPricingResult {
   isFullyPaidByWallet: boolean;
 }
 
+function toNonNegativeFinite(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /**
  * Shared pure checkout & server order pricing calculator.
  * Ensures client (checkout/page.tsx) and server (POST /api/orders) compute identical totals.
  */
 export function calculateOrderPricing(input: OrderPricingInput): OrderPricingResult {
-  const subtotal = Math.max(0, Math.round(Number(input.subtotal) || 0));
-  const baseShippingFee = Math.max(0, Math.round(Number(input.baseShippingFee) || 0));
-  const rawMemberShippingDiscount = Math.max(0, Math.round(Number(input.memberShippingDiscount) || 0));
+  const subtotal = Math.round(toNonNegativeFinite(input.subtotal));
+  const baseShippingFee = Math.round(toNonNegativeFinite(input.baseShippingFee));
+  const rawMemberShippingDiscount = Math.round(toNonNegativeFinite(input.memberShippingDiscount));
   const memberShippingDiscount = Math.min(baseShippingFee, rawMemberShippingDiscount);
   const shippingFeeAfterMember = Math.max(0, baseShippingFee - memberShippingDiscount);
 
   const freeship = input.freeshipCoupon ?? null;
+  const hasExplicitFreeshipValue =
+    freeship !== null &&
+    freeship.discountValue !== null &&
+    freeship.discountValue !== undefined &&
+    typeof freeship.discountValue !== 'boolean' &&
+    String(freeship.discountValue).trim() !== '' &&
+    Number.isFinite(Number(freeship.discountValue));
   const isFullFreeship = Boolean(
     freeship &&
       (String(freeship.code || '').trim().toUpperCase() === 'FREESHIP' ||
-        (Number(freeship.discountValue) || 0) <= 0)
+        (hasExplicitFreeshipValue && Number(freeship.discountValue) <= 0))
   );
   const freeshipCouponDiscount = !freeship
     ? 0
     : isFullFreeship
       ? shippingFeeAfterMember
-      : Math.min(shippingFeeAfterMember, Math.max(0, Math.round(Number(freeship.discountAmount) || 0)));
+      : Math.min(shippingFeeAfterMember, Math.round(toNonNegativeFinite(freeship.discountAmount)));
   const finalShippingFee = Math.max(0, shippingFeeAfterMember - freeshipCouponDiscount);
 
-  const foodCouponDiscount = Math.max(0, Math.round(Number(input.foodCouponDiscount) || 0));
-  const groupDiscountAmount = Math.max(0, Math.round(Number(input.groupDiscountAmount) || 0));
+  const foodCouponDiscount = Math.round(toNonNegativeFinite(input.foodCouponDiscount));
+  const groupDiscountAmount = Math.round(toNonNegativeFinite(input.groupDiscountAmount));
   const totalFoodDiscount = Math.min(subtotal, foodCouponDiscount + groupDiscountAmount);
 
   const totalBeforeWallet = Math.max(0, subtotal - totalFoodDiscount) + finalShippingFee;
-  const availableWallet = Math.max(0, Math.round(Number(input.walletBalance) || 0));
+  const availableWallet = Math.round(toNonNegativeFinite(input.walletBalance));
   const walletDeduction =
     input.useWallet && availableWallet > 0 ? Math.min(availableWallet, totalBeforeWallet) : 0;
   const finalTotal = Math.max(0, totalBeforeWallet - walletDeduction);
