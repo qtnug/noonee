@@ -13,6 +13,7 @@ import { AuthProvider } from '@/context/AuthContext';
 import { FavoritesProvider } from '@/context/FavoritesContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { BranchProvider } from '@/context/BranchContext';
+import { WeatherThemeProvider } from '@/context/WeatherThemeContext';
 
 const friemFont = localFont({
   src: '../../public/fonts/Friem-Regular.ttf',
@@ -57,20 +58,22 @@ export default function RootLayout({
       <body className="flex flex-col min-h-screen pb-14 md:pb-0 font-sans bg-[#FFFAF0] text-[#0f172a]">
         <AuthProvider>
           <BranchProvider>
-            <ToastProvider>
-              <FavoritesProvider>
-                <CartProvider>
-                  <Navbar />
-                  <NavbarPromoMarquee />
-                  <main className="flex-1">{children}</main>
-                  <Footer />
-                  <CartDrawer />
-                  <MobileBottomNav />
-                  <AIChatBot />
-                  <HoneypotTrap />
-                </CartProvider>
-              </FavoritesProvider>
-            </ToastProvider>
+            <WeatherThemeProvider>
+              <ToastProvider>
+                <FavoritesProvider>
+                  <CartProvider>
+                    <Navbar />
+                    <NavbarPromoMarquee />
+                    <main className="flex-1">{children}</main>
+                    <Footer />
+                    <CartDrawer />
+                    <MobileBottomNav />
+                    <AIChatBot />
+                    <HoneypotTrap />
+                  </CartProvider>
+                </FavoritesProvider>
+              </ToastProvider>
+            </WeatherThemeProvider>
           </BranchProvider>
         </AuthProvider>
       </body>

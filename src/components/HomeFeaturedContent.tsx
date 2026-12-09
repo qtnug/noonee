@@ -5,25 +5,39 @@ import Link from 'next/link';
 import { CiCircleChevRight } from 'react-icons/ci';
 import { Product } from '@/types';
 import { useBranch } from '@/context/BranchContext';
-import { isProductAvailableAtBranch } from '@/lib/cartUtils';
+import { useWeatherTheme } from '@/context/WeatherThemeContext';
+import {
+  LockedThemeId,
+  pickWeatherRecommendedProducts,
+  THEME_META,
+} from '@/lib/weatherTheme';
 import BannerSlider from '@/components/BannerSlider';
 import ProductCard from '@/components/ProductCard';
 import ScrollReveal from '@/components/ScrollReveal';
 
 export default function HomeFeaturedContent({
-  productsWithSales,
+  allProducts,
+  forcedTheme,
 }: {
-  productsWithSales: Product[];
+  allProducts: Product[];
+  forcedTheme?: LockedThemeId;
 }) {
   const { currentBranch } = useBranch();
+  const { theme } = useWeatherTheme();
+  const effectiveTheme = forcedTheme ?? theme;
+  const meta = THEME_META[effectiveTheme];
 
-  const branchBestSellers = useMemo(() => {
-    return productsWithSales
-      .filter((p) => (p.soldCount || 0) > 0 && isProductAvailableAtBranch(p, currentBranch.id))
-      .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0))
-      .slice(0, 8)
-      .map((p) => ({ ...p, isFeatured: true }));
-  }, [productsWithSales, currentBranch.id]);
+  const branchBestSellers = useMemo(
+    () => pickWeatherRecommendedProducts(allProducts, 'default', currentBranch.id, 8),
+    [allProducts, currentBranch.id]
+  );
+
+  const displayedProducts = useMemo(() => {
+    if (effectiveTheme === 'default') return branchBestSellers;
+    return pickWeatherRecommendedProducts(allProducts, effectiveTheme, currentBranch.id, 8);
+  }, [allProducts, branchBestSellers, effectiveTheme, currentBranch.id]);
+
+  const isDefault = effectiveTheme === 'default';
 
   return (
     <>
@@ -33,41 +47,50 @@ export default function HomeFeaturedContent({
 
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
         <ScrollReveal animation="fade-up" duration={600}>
-          <div className="flex items-center justify-between mb-8 pb-3 border-b border-[#dddddd]">
+          <div className="weather-divider flex items-center justify-between gap-4 mb-8 pb-3 border-b border-[#dddddd]">
             <div className="space-y-1">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0f172a]">
-                Món ăn nổi bật
+              <h2 className="weather-heading text-2xl sm:text-3xl font-extrabold text-[#0f172a] flex items-center gap-2">
+                {meta.icon && <span aria-hidden="true">{meta.icon}</span>}
+                <span>{meta.sectionTitle}</span>
               </h2>
-              <p className="text-xs sm:text-sm text-[#677992]">
-                Các món ăn có lượt đặt mua thực tế cao nhất tại {currentBranch.shortName}
+              <p className="weather-muted text-xs sm:text-sm text-[#677992]">
+                {meta.sectionSubtitle} {currentBranch.shortName}
               </p>
             </div>
             <Link
-              href="/best-seller"
+              href={isDefault ? '/best-seller' : '/menu'}
               className="text-[14px] font-bold text-[#A30029] hover:underline flex items-center gap-1 transition shrink-0"
             >
-              <span>Xem BXH bán chạy</span>
+              <span>{isDefault ? 'Xem BXH bán chạy' : 'Xem toàn bộ thực đơn'}</span>
               <CiCircleChevRight className="w-5 h-5" />
             </Link>
           </div>
         </ScrollReveal>
 
-        {branchBestSellers.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-[#e6dcd2] p-10 text-center text-[#677992] text-sm">
-            Chưa có dữ liệu lượt mua thực tế cho cơ sở này.
+        {displayedProducts.length === 0 ? (
+          <div className="weather-card bg-white rounded-2xl border border-[#e6dcd2] p-10 text-center text-[#677992] text-sm">
+            {isDefault
+              ? 'Chưa có dữ liệu lượt mua thực tế cho cơ sở này.'
+              : 'Chưa có món ăn phù hợp đang phục vụ tại cơ sở này.'}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
-            {branchBestSellers.map((product, index) => (
+            {displayedProducts.map((product, index) => (
               <ScrollReveal
-                key={product.id}
+                key={`${effectiveTheme}-${product.id}`}
                 animation="fade-up"
                 delay={(index % 4) * 80}
                 duration={550}
               >
                 <ProductCard
                   product={product}
-                  badgeText={index === 0 ? '🔥 Bán chạy #1' : 'Nổi bật'}
+                  badgeText={
+                    isDefault
+                      ? index === 0
+                        ? '🔥 Bán chạy #1'
+                        : 'Nổi bật'
+                      : meta.cardBadge
+                  }
                 />
               </ScrollReveal>
             ))}
@@ -77,7 +100,7 @@ export default function HomeFeaturedContent({
         <ScrollReveal animation="zoom-in" delay={120} duration={600} className="mt-10 text-center">
           <Link
             href="/menu"
-            className="inline-flex items-center gap-2 bg-white hover:bg-neutral-50 text-[#A30029] font-bold text-sm sm:text-base px-7 py-3.5 rounded-xl border border-[#A30029]/30 hover:border-[#A30029] shadow-xs transition duration-200 hover:scale-[1.02] active:scale-[0.98]"
+            className="weather-secondary-btn inline-flex items-center gap-2 bg-white hover:bg-neutral-50 text-[#A30029] font-bold text-sm sm:text-base px-7 py-3.5 rounded-xl border border-[#A30029]/30 hover:border-[#A30029] shadow-xs transition duration-200 hover:scale-[1.02] active:scale-[0.98]"
           >
             <span>Khám phá toàn bộ thực đơn</span>
             <CiCircleChevRight className="w-5 h-5" />

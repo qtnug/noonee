@@ -6,7 +6,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://images.unsplash.com https://plus.unsplash.com https://api.vietqr.io https://img.vietqr.io https://res.cloudinary.com https://cdn.21st.dev",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "connect-src 'self' https://api.vietqr.io https://img.vietqr.io https://res.cloudinary.com",
+  "connect-src 'self' https://api.vietqr.io https://img.vietqr.io https://res.cloudinary.com https://api.open-meteo.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

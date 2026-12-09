@@ -155,3 +155,233 @@ html, body {
 .btn-shine:hover::after {
   left: 140%;
 }
+
+/* ============================================================================
+   Weather & Time Adaptive Themes (rain | hot | night | cold)
+   ============================================================================ */
+.weather-theme-root {
+  transition: background-color 0.35s ease, color 0.35s ease;
+}
+
+/* Ambient visual layer (non-interactive) */
+.weather-ambient {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 35;
+  overflow: hidden;
+}
+
+@keyframes weatherRainFall {
+  0% { background-position: 0 0, 20px 10px; }
+  100% { background-position: -32px 140px, -12px 150px; }
+}
+
+@keyframes weatherSnowDrift {
+  0% { background-position: 0 0, 40px 20px; }
+  100% { background-position: 36px 220px, 60px 190px; }
+}
+
+@keyframes weatherStarTwinkle {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+/* 1. RAIN THEME — Cool misty slate-blue with soft rain streaks */
+[data-weather-theme="rain"],
+[data-weather-theme="rain"] .weather-surface {
+  background-color: #eaf1f8 !important;
+  color: #0f172a;
+}
+
+[data-weather-theme="rain"] .weather-hero {
+  background: linear-gradient(160deg, #dde9f5 0%, #eaf1f8 55%, #f2f6fb 100%) !important;
+}
+
+[data-weather-theme="rain"] header {
+  background-color: rgba(234, 241, 248, 0.9) !important;
+  border-color: #c5d7e8 !important;
+}
+
+[data-weather-theme="rain"] footer {
+  background-color: #e3edf7 !important;
+  border-color: #c5d7e8 !important;
+}
+
+.weather-ambient--rain {
+  background-image:
+    repeating-linear-gradient(
+      105deg,
+      transparent 0 42px,
+      rgba(59, 130, 246, 0.14) 42px 43.5px,
+      transparent 43.5px 96px
+    ),
+    repeating-linear-gradient(
+      105deg,
+      transparent 0 64px,
+      rgba(30, 64, 175, 0.09) 64px 65px,
+      transparent 65px 130px
+    );
+  background-size: 140px 140px, 180px 160px;
+  animation: weatherRainFall 1.35s linear infinite;
+}
+
+/* 2. HOT THEME (>35°C) — Sunlit warm amber glow */
+[data-weather-theme="hot"],
+[data-weather-theme="hot"] .weather-surface {
+  background-color: #fff6e5 !important;
+  color: #1c1917;
+}
+
+[data-weather-theme="hot"] .weather-hero {
+  background: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.28), transparent 44%),
+    linear-gradient(160deg, #ffedd5 0%, #fff6e5 55%, #fffbeb 100%) !important;
+}
+
+[data-weather-theme="hot"] header {
+  background-color: rgba(255, 246, 229, 0.92) !important;
+  border-color: #fed7aa !important;
+}
+
+[data-weather-theme="hot"] footer {
+  background-color: #ffefd6 !important;
+  border-color: #fed7aa !important;
+}
+
+.weather-ambient--hot {
+  background: radial-gradient(circle at 88% 8%, rgba(249, 115, 22, 0.16), transparent 36%),
+    radial-gradient(circle at 12% 18%, rgba(250, 204, 21, 0.12), transparent 32%);
+}
+
+/* 3. NIGHT THEME (20:00 - 22:30) — Deep midnight navy dark mode */
+[data-weather-theme="night"],
+[data-weather-theme="night"] .weather-surface {
+  background-color: #0b1220 !important;
+  color: #f1f5f9 !important;
+}
+
+[data-weather-theme="night"] .weather-hero {
+  background: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.22), transparent 40%),
+    radial-gradient(circle at 15% 12%, rgba(163, 0, 41, 0.18), transparent 38%),
+    linear-gradient(165deg, #090f1d 0%, #0f172a 55%, #111c33 100%) !important;
+}
+
+[data-weather-theme="night"] header {
+  background-color: rgba(11, 18, 32, 0.92) !important;
+  border-color: #1e293b !important;
+  color: #f1f5f9 !important;
+}
+
+[data-weather-theme="night"] header .font-friem,
+[data-weather-theme="night"] header nav > a,
+[data-weather-theme="night"] header nav > div > a,
+[data-weather-theme="night"] footer .font-friem,
+[data-weather-theme="night"] footer h4 {
+  color: #f8fafc !important;
+}
+
+[data-weather-theme="night"] header nav > a:hover,
+[data-weather-theme="night"] header nav > div > a:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  color: #fda4af !important;
+}
+
+[data-weather-theme="night"] footer {
+  background-color: #090f1d !important;
+  border-color: #1e293b !important;
+  color: #cbd5e1 !important;
+}
+
+[data-weather-theme="night"] footer p,
+[data-weather-theme="night"] footer a,
+[data-weather-theme="night"] footer li {
+  color: #cbd5e1;
+}
+
+[data-weather-theme="night"] .weather-heading {
+  color: #f8fafc !important;
+}
+
+[data-weather-theme="night"] .weather-muted {
+  color: #94a3b8 !important;
+}
+
+[data-weather-theme="night"] .weather-divider {
+  border-color: #24324a !important;
+}
+
+[data-weather-theme="night"] .weather-card,
+[data-weather-theme="night"] .weather-card-body {
+  background-color: #131e33 !important;
+  border-color: #24324a !important;
+  color: #f1f5f9 !important;
+}
+
+[data-weather-theme="night"] .weather-card h3 {
+  color: #f8fafc !important;
+}
+
+[data-weather-theme="night"] .weather-card p {
+  color: #94a3b8 !important;
+}
+
+[data-weather-theme="night"] .weather-secondary-btn {
+  background-color: #162238 !important;
+  border-color: #2c3d59 !important;
+  color: #f8fafc !important;
+}
+
+[data-weather-theme="night"] .weather-secondary-btn:hover {
+  background-color: #1e2d48 !important;
+  color: #fda4af !important;
+}
+
+.weather-ambient--night {
+  background-image:
+    radial-gradient(1.5px 1.5px at 14% 18%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1px 1px at 32% 10%, rgba(226, 232, 240, 0.55), transparent),
+    radial-gradient(1.5px 1.5px at 56% 14%, rgba(253, 224, 71, 0.55), transparent),
+    radial-gradient(1px 1px at 78% 22%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1.5px 1.5px at 88% 9%, rgba(191, 219, 254, 0.65), transparent),
+    radial-gradient(1px 1px at 44% 26%, rgba(255, 255, 255, 0.45), transparent);
+  animation: weatherStarTwinkle 4s ease-in-out infinite;
+}
+
+/* 4. COLD THEME (<18°C) — Crisp frost-ice blue with gentle snow drift */
+[data-weather-theme="cold"],
+[data-weather-theme="cold"] .weather-surface {
+  background-color: #eef6ff !important;
+  color: #0f172a;
+}
+
+[data-weather-theme="cold"] .weather-hero {
+  background: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.28), transparent 44%),
+    linear-gradient(160deg, #dbeefe 0%, #eef6ff 55%, #f5faff 100%) !important;
+}
+
+[data-weather-theme="cold"] header {
+  background-color: rgba(238, 246, 255, 0.92) !important;
+  border-color: #bfdbfe !important;
+}
+
+[data-weather-theme="cold"] footer {
+  background-color: #e4f0fd !important;
+  border-color: #bfdbfe !important;
+}
+
+.weather-ambient--cold {
+  background-image:
+    radial-gradient(2.5px 2.5px at 20px 30px, rgba(14, 165, 233, 0.28), transparent),
+    radial-gradient(2px 2px at 110px 80px, rgba(56, 189, 248, 0.26), transparent),
+    radial-gradient(3px 3px at 190px 140px, rgba(255, 255, 255, 0.85), transparent);
+  background-size: 220px 220px, 190px 190px;
+  animation: weatherSnowDrift 12s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-ambient--rain,
+  .weather-ambient--night,
+  .weather-ambient--cold {
+    animation: none;
+  }
+}

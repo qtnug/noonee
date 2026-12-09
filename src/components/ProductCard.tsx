@@ -21,7 +21,7 @@ export default function ProductCard({
   const favorited = isFavorite(product.id);
 
   return (
-    <div className="bg-white rounded-[14px] border border-[#e6dcd2] hover:border-[#fda4af] hover:-translate-y-1.5 hover:shadow-[0_14px_32px_-8px_rgba(163,0,41,0.14)] transition-all duration-300 flex flex-col overflow-hidden relative group/card h-full">
+    <div className="weather-card bg-white rounded-[14px] border border-[#e6dcd2] hover:border-[#fda4af] hover:-translate-y-1.5 hover:shadow-[0_14px_32px_-8px_rgba(163,0,41,0.14)] transition-all duration-300 flex flex-col overflow-hidden relative group/card h-full">
       {/* Red Highlight Badge */}
       {product.isFeatured && (
         <div className="absolute top-3 left-3 z-10 pointer-events-none">
@@ -77,7 +77,7 @@ export default function ProductCard({
       </Link>
 
       {/* Product Information */}
-      <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between bg-white">
+      <div className="weather-card-body p-3 sm:p-4 flex-1 flex flex-col justify-between bg-white">
         <div>
           {/* Title & Rating */}
           <div className="flex items-start justify-between gap-1.5 mb-1">
