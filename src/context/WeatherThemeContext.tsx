@@ -5,10 +5,13 @@ import { usePathname } from 'next/navigation';
 import { useBranch } from '@/context/BranchContext';
 import {
   getLockedThemeFromPath,
+  LockedThemeId,
   resolveWeatherTheme,
   WeatherSnapshot,
   WeatherThemeId,
 } from '@/lib/weatherTheme';
+
+const LOCKED_THEME_STORAGE_KEY = 'noonee_locked_theme';
 
 interface WeatherThemeContextType {
   theme: WeatherThemeId;
@@ -27,20 +30,47 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
   const { currentBranch, userCoords, isBranchReady } = useBranch();
 
   const isStandaloneRoute = pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in');
-  const lockedTheme = useMemo(() => getLockedThemeFromPath(pathname), [pathname]);
+  const routeLockedTheme = useMemo(() => getLockedThemeFromPath(pathname), [pathname]);
 
+  const [sessionLockedTheme, setSessionLockedTheme] = useState<LockedThemeId | null>(routeLockedTheme);
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [autoTheme, setAutoTheme] = useState<WeatherThemeId>('default');
+
+  // Persist locked theme across site navigation (/menu, /cart, /orders, etc.); reset when user returns to "/"
+  useEffect(() => {
+    if (isStandaloneRoute) return;
+    if (routeLockedTheme) {
+      setSessionLockedTheme(routeLockedTheme);
+      try {
+        sessionStorage.setItem(LOCKED_THEME_STORAGE_KEY, routeLockedTheme);
+      } catch {}
+      return;
+    }
+    if (pathname === '/') {
+      setSessionLockedTheme(null);
+      try {
+        sessionStorage.removeItem(LOCKED_THEME_STORAGE_KEY);
+      } catch {}
+      return;
+    }
+    try {
+      const saved = sessionStorage.getItem(LOCKED_THEME_STORAGE_KEY);
+      const parsed = saved ? getLockedThemeFromPath(`/${saved}`) : null;
+      setSessionLockedTheme(parsed);
+    } catch {}
+  }, [pathname, routeLockedTheme, isStandaloneRoute]);
+
+  const lockedTheme: LockedThemeId | null =
+    routeLockedTheme ?? (pathname === '/' ? null : sessionLockedTheme);
 
   const lat = userCoords?.lat ?? currentBranch.lat;
   const lng = userCoords?.lng ?? currentBranch.lng;
 
-  // Fetch live Open-Meteo weather only on non-locked customer pages
+  // Fetch live Open-Meteo weather only when not locked and not on admin/dine-in
   useEffect(() => {
     if (isStandaloneRoute || lockedTheme || !isBranchReady) return;
 
-    // Apply time-based rule immediately (e.g. 20:00–22:30 night window) before/without network
-    setAutoTheme((prev) => (weather ? resolveWeatherTheme(weather, new Date()) : resolveWeatherTheme(null, new Date())));
+    setAutoTheme(weather ? resolveWeatherTheme(weather, new Date()) : resolveWeatherTheme(null, new Date()));
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 6000);
@@ -79,14 +109,13 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-    // Re-fetch when coordinates change or user leaves a locked route
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStandaloneRoute, lockedTheme, isBranchReady, lat, lng]);
 
   const theme: WeatherThemeId = isStandaloneRoute
     ? 'default'
     : lockedTheme ?? autoTheme;
-  const isLocked = lockedTheme !== null;
+  const isLocked = !isStandaloneRoute && lockedTheme !== null;
 
   useEffect(() => {
     document.documentElement.dataset.weatherTheme = theme;

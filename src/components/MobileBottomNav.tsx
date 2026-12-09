@@ -59,7 +59,7 @@ export default function MobileBottomNav() {
   ];
 
   return (
-    <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#dddddd] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] pb-safe">
+    <div className="weather-bottom-nav md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#dddddd] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] pb-safe">
       <div className="grid grid-cols-5 h-14 items-center px-1">
         {navItems.map((item) => {
           const Icon = item.icon;

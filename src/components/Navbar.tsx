@@ -25,69 +25,8 @@ import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
 import { formatVND } from '@/lib/utils';
 import BranchSelector from '@/components/BranchSelector';
+import NavbarWeatherCanvas from '@/components/NavbarWeatherCanvas';
 import { useWeatherTheme } from '@/context/WeatherThemeContext';
-
-const NAV_RAINDROPS = [
-  { left: '2%', height: 15, delay: '0s', duration: '0.78s' },
-  { left: '7%', height: 19, delay: '0.28s', duration: '0.88s' },
-  { left: '12%', height: 14, delay: '0.52s', duration: '0.72s' },
-  { left: '17%', height: 18, delay: '0.12s', duration: '0.84s' },
-  { left: '22%', height: 16, delay: '0.42s', duration: '0.92s' },
-  { left: '27%', height: 20, delay: '0.68s', duration: '0.76s' },
-  { left: '32%', height: 14, delay: '0.08s', duration: '0.86s' },
-  { left: '37%', height: 17, delay: '0.36s', duration: '0.8s' },
-  { left: '43%', height: 19, delay: '0.6s', duration: '0.74s' },
-  { left: '48%', height: 15, delay: '0.2s', duration: '0.9s' },
-  { left: '53%', height: 18, delay: '0.48s', duration: '0.82s' },
-  { left: '58%', height: 14, delay: '0.04s', duration: '0.88s' },
-  { left: '63%', height: 20, delay: '0.32s', duration: '0.75s' },
-  { left: '68%', height: 16, delay: '0.56s', duration: '0.86s' },
-  { left: '73%', height: 18, delay: '0.16s', duration: '0.79s' },
-  { left: '78%', height: 15, delay: '0.44s', duration: '0.91s' },
-  { left: '83%', height: 19, delay: '0.66s', duration: '0.77s' },
-  { left: '88%', height: 14, delay: '0.24s', duration: '0.85s' },
-  { left: '93%', height: 17, delay: '0.5s', duration: '0.81s' },
-  { left: '97%', height: 15, delay: '0.1s', duration: '0.87s' },
-];
-
-const NAV_STARS = [
-  { left: '4%', top: '24%', size: 10, delay: '0s', duration: '2.4s', gold: true },
-  { left: '11%', top: '66%', size: 7, delay: '0.8s', duration: '3.0s', gold: false },
-  { left: '19%', top: '20%', size: 8, delay: '1.3s', duration: '2.2s', gold: false },
-  { left: '27%', top: '72%', size: 11, delay: '0.3s', duration: '2.8s', gold: true },
-  { left: '36%', top: '18%', size: 7, delay: '1.6s', duration: '3.1s', gold: false },
-  { left: '45%', top: '68%', size: 9, delay: '0.6s', duration: '2.5s', gold: true },
-  { left: '53%', top: '22%', size: 8, delay: '1.1s', duration: '2.9s', gold: false },
-  { left: '62%', top: '74%', size: 10, delay: '0.2s', duration: '2.3s', gold: true },
-  { left: '71%', top: '18%', size: 7, delay: '1.4s', duration: '2.7s', gold: false },
-  { left: '79%', top: '65%', size: 11, delay: '0.5s', duration: '2.9s', gold: true },
-  { left: '88%', top: '24%', size: 8, delay: '0.9s', duration: '2.4s', gold: false },
-  { left: '95%', top: '64%', size: 9, delay: '0.25s', duration: '2.6s', gold: true },
-];
-
-const NAV_SNOWFLAKES = [
-  { left: '5%', size: 5, delay: '0s', duration: '2.8s' },
-  { left: '13%', size: 7, delay: '0.9s', duration: '3.4s' },
-  { left: '21%', size: 4, delay: '1.6s', duration: '2.6s' },
-  { left: '30%', size: 6, delay: '0.4s', duration: '3.1s' },
-  { left: '39%', size: 5, delay: '1.2s', duration: '2.9s' },
-  { left: '48%', size: 7, delay: '0.2s', duration: '3.5s' },
-  { left: '57%', size: 4, delay: '1.4s', duration: '2.7s' },
-  { left: '66%', size: 6, delay: '0.7s', duration: '3.2s' },
-  { left: '75%', size: 5, delay: '1.8s', duration: '2.8s' },
-  { left: '84%', size: 7, delay: '0.5s', duration: '3.3s' },
-  { left: '92%', size: 5, delay: '1.1s', duration: '3.0s' },
-];
-
-const NAV_SUN_MOTES = [
-  { left: '8%', size: 6, delay: '0s', duration: '2.6s' },
-  { left: '20%', size: 8, delay: '0.8s', duration: '3.2s' },
-  { left: '34%', size: 5, delay: '1.5s', duration: '2.8s' },
-  { left: '49%', size: 7, delay: '0.3s', duration: '3.0s' },
-  { left: '63%', size: 6, delay: '1.1s', duration: '2.7s' },
-  { left: '77%', size: 8, delay: '0.6s', duration: '3.3s' },
-  { left: '90%', size: 5, delay: '1.3s', duration: '2.9s' },
-];
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -218,84 +157,8 @@ export default function Navbar() {
           : 'bg-[#FFFAF0]/90 backdrop-blur-md border-[#ebdcd0]/80'
       }`}
     >
-      {/* Subtle Weather Effects strictly inside the Navbar bar */}
-      {theme === 'rain' && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 overflow-hidden">
-          {NAV_RAINDROPS.map((drop, i) => (
-            <span
-              key={i}
-              className="nav-raindrop"
-              style={{
-                left: drop.left,
-                height: `${drop.height}px`,
-                animationDelay: drop.delay,
-                animationDuration: drop.duration,
-              }}
-            />
-          ))}
-        </div>
-      )}
-      {theme === 'night' && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 overflow-hidden">
-          <span className="nav-shooting-star" />
-          {NAV_STARS.map((star, i) => (
-            <svg
-              key={i}
-              viewBox="0 0 24 24"
-              className="nav-star"
-              style={{
-                left: star.left,
-                top: star.top,
-                width: `${star.size}px`,
-                height: `${star.size}px`,
-                color: star.gold ? '#fde68a' : '#dbeafe',
-                animationDelay: star.delay,
-                animationDuration: star.duration,
-              }}
-            >
-              <path
-                fill="currentColor"
-                d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4L12 1Z"
-              />
-            </svg>
-          ))}
-        </div>
-      )}
-      {theme === 'cold' && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 overflow-hidden">
-          {NAV_SNOWFLAKES.map((flake, i) => (
-            <span
-              key={i}
-              className="nav-snowflake"
-              style={{
-                left: flake.left,
-                width: `${flake.size}px`,
-                height: `${flake.size}px`,
-                animationDelay: flake.delay,
-                animationDuration: flake.duration,
-              }}
-            />
-          ))}
-        </div>
-      )}
-      {theme === 'hot' && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 overflow-hidden">
-          <span className="nav-sunbeam" />
-          {NAV_SUN_MOTES.map((mote, i) => (
-            <span
-              key={i}
-              className="nav-sun-mote"
-              style={{
-                left: mote.left,
-                width: `${mote.size}px`,
-                height: `${mote.size}px`,
-                animationDelay: mote.delay,
-                animationDuration: mote.duration,
-              }}
-            />
-          ))}
-        </div>
-      )}
+      {/* Animated 60fps Weather Canvas strictly inside the Navbar bar */}
+      <NavbarWeatherCanvas theme={theme} />
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
         {/* Left: Brand Wordmark */}

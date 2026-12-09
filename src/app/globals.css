@@ -157,238 +157,109 @@ html, body {
 }
 
 /* ============================================================================
-   Weather & Time Adaptive Themes (rain | hot | night | cold)
+   Site-Wide Weather & Time Adaptive Themes (rain | hot | night | cold)
+   Applied across all customer pages (never on /admin or /dine-in)
    ============================================================================ */
 .weather-theme-root {
-  transition: background-color 0.35s ease, color 0.35s ease;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-/* Navbar-only animated weather effects */
-@keyframes navRainDropFall {
-  0% {
-    transform: translate3d(8px, -24px, 0) rotate(16deg);
-    opacity: 0;
-  }
-  20% {
-    opacity: 0.9;
-  }
-  85% {
-    opacity: 0.8;
-  }
-  100% {
-    transform: translate3d(-14px, 74px, 0) rotate(16deg);
-    opacity: 0;
-  }
-}
-
-@keyframes navStarTwinkle {
-  0%, 100% {
-    opacity: 0.25;
-    transform: scale(0.7) rotate(0deg);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.25) rotate(22deg);
-  }
-}
-
-@keyframes navShootingStar {
-  0%, 72% {
-    transform: translate3d(-10vw, -10px, 0) rotate(14deg);
-    opacity: 0;
-  }
-  76% {
-    opacity: 0.95;
-  }
-  88% {
-    transform: translate3d(95vw, 48px, 0) rotate(14deg);
-    opacity: 0;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes navSnowFall {
-  0% {
-    transform: translate3d(-6px, -14px, 0);
-    opacity: 0;
-  }
-  20% {
-    opacity: 0.95;
-  }
-  50% {
-    transform: translate3d(8px, 32px, 0);
-  }
-  85% {
-    opacity: 0.85;
-  }
-  100% {
-    transform: translate3d(-4px, 72px, 0);
-    opacity: 0;
-  }
-}
-
-@keyframes navSunbeamSweep {
-  0% {
-    transform: translateX(-120%) skewX(-20deg);
-    opacity: 0;
-  }
-  35%, 65% {
-    opacity: 0.65;
-  }
-  100% {
-    transform: translateX(260%) skewX(-20deg);
-    opacity: 0;
-  }
-}
-
-@keyframes navSunMoteFloat {
-  0% {
-    transform: translate3d(0, 68px, 0) scale(0.75);
-    opacity: 0;
-  }
-  30% {
-    opacity: 0.85;
-  }
-  70% {
-    opacity: 0.7;
-  }
-  100% {
-    transform: translate3d(10px, -12px, 0) scale(1.15);
-    opacity: 0;
-  }
-}
-
-.nav-raindrop {
-  position: absolute;
-  top: 0;
-  width: 2px;
-  border-radius: 9999px;
-  background: linear-gradient(to bottom, rgba(59, 130, 246, 0), rgba(37, 99, 235, 0.8));
-  animation-name: navRainDropFall;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
-}
-
-.nav-star {
-  position: absolute;
-  filter: drop-shadow(0 0 5px rgba(253, 230, 138, 0.7));
-  animation-name: navStarTwinkle;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
-}
-
-.nav-shooting-star {
-  position: absolute;
-  top: 8px;
-  left: 0;
-  width: 72px;
-  height: 2px;
-  border-radius: 9999px;
-  background: linear-gradient(90deg, rgba(253, 230, 138, 0), rgba(253, 230, 138, 0.95));
-  filter: drop-shadow(0 0 6px rgba(253, 230, 138, 0.8));
-  animation: navShootingStar 6.5s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.nav-snowflake {
-  position: absolute;
-  top: 0;
-  border-radius: 9999px;
-  background: radial-gradient(circle, #ffffff 30%, rgba(125, 211, 252, 0.85) 100%);
-  box-shadow: 0 0 6px rgba(56, 189, 248, 0.45);
-  animation-name: navSnowFall;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
-}
-
-.nav-sunbeam {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 36%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.28), transparent);
-  animation: navSunbeamSweep 5.5s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.nav-sun-mote {
-  position: absolute;
-  top: 0;
-  border-radius: 9999px;
-  background: radial-gradient(circle, rgba(253, 224, 71, 0.95), rgba(249, 115, 22, 0.25));
-  box-shadow: 0 0 8px rgba(251, 146, 60, 0.5);
-  animation-name: navSunMoteFloat;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
-}
-
-/* 1. RAIN THEME — Cool misty slate-blue */
+/* 1. RAIN THEME — Cool misty slate-blue across all pages */
 [data-weather-theme="rain"],
-[data-weather-theme="rain"] .weather-surface {
-  background-color: #eaf1f8 !important;
+[data-weather-theme="rain"] .weather-surface,
+[data-weather-theme="rain"] main [class*="bg-[#FFFAF0]"],
+[data-weather-theme="rain"] main [class*="bg-[#fcfbf9]"],
+[data-weather-theme="rain"] main [class*="bg-[#f8fafc]"] {
+  background-color: #e6eff8 !important;
+  background-image: none;
   color: #0f172a;
 }
 
-[data-weather-theme="rain"] .weather-hero {
-  background: linear-gradient(160deg, #dde9f5 0%, #eaf1f8 55%, #f2f6fb 100%) !important;
+[data-weather-theme="rain"] .weather-hero,
+[data-weather-theme="rain"] main [class*="from-[#fff1f2]"] {
+  background: linear-gradient(160deg, #d4e4f4 0%, #e6eff8 60%, #eff5fb 100%) !important;
+  border-color: #bfd4e8 !important;
 }
 
 [data-weather-theme="rain"] header {
-  background: linear-gradient(180deg, rgba(214, 229, 245, 0.95) 0%, rgba(234, 241, 248, 0.92) 100%) !important;
-  border-color: #c5d7e8 !important;
+  background: linear-gradient(180deg, rgba(203, 223, 243, 0.96) 0%, rgba(226, 238, 249, 0.93) 100%) !important;
+  border-color: #b8cfe5 !important;
 }
 
+[data-weather-theme="rain"] .weather-marquee {
+  background: linear-gradient(90deg, #172e4d 0%, #1d4ed8 50%, #172e4d 100%) !important;
+  border-color: rgba(23, 46, 77, 0.5) !important;
+}
+
+[data-weather-theme="rain"] .weather-bottom-nav,
 [data-weather-theme="rain"] footer {
-  background-color: #e3edf7 !important;
-  border-color: #c5d7e8 !important;
+  background-color: #dce9f6 !important;
+  border-color: #bfd4e8 !important;
 }
 
-/* 2. HOT THEME (>35°C) — Sunlit warm amber glow */
+/* 2. HOT THEME (>35°C) — Sunlit warm amber glow across all pages */
 [data-weather-theme="hot"],
-[data-weather-theme="hot"] .weather-surface {
-  background-color: #fff6e5 !important;
+[data-weather-theme="hot"] .weather-surface,
+[data-weather-theme="hot"] main [class*="bg-[#FFFAF0]"],
+[data-weather-theme="hot"] main [class*="bg-[#fcfbf9]"],
+[data-weather-theme="hot"] main [class*="bg-[#f8fafc]"] {
+  background-color: #fff3da !important;
+  background-image: none;
   color: #1c1917;
 }
 
-[data-weather-theme="hot"] .weather-hero {
-  background: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.24), transparent 44%),
-    linear-gradient(160deg, #ffedd5 0%, #fff6e5 55%, #fffbeb 100%) !important;
+[data-weather-theme="hot"] .weather-hero,
+[data-weather-theme="hot"] main [class*="from-[#fff1f2]"] {
+  background: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.26), transparent 44%),
+    linear-gradient(160deg, #ffe5bf 0%, #fff3da 60%, #fffbeb 100%) !important;
+  border-color: #fdba74 !important;
 }
 
 [data-weather-theme="hot"] header {
-  background-color: rgba(255, 246, 229, 0.92) !important;
-  border-color: #fed7aa !important;
+  background: linear-gradient(180deg, rgba(254, 232, 192, 0.96) 0%, rgba(255, 244, 219, 0.93) 100%) !important;
+  border-color: #fdba74 !important;
 }
 
+[data-weather-theme="hot"] .weather-marquee {
+  background: linear-gradient(90deg, #7c2d12 0%, #ea580c 50%, #7c2d12 100%) !important;
+  border-color: rgba(124, 45, 18, 0.45) !important;
+}
+
+[data-weather-theme="hot"] .weather-bottom-nav,
 [data-weather-theme="hot"] footer {
-  background-color: #ffefd6 !important;
-  border-color: #fed7aa !important;
+  background-color: #ffeac7 !important;
+  border-color: #fdba74 !important;
 }
 
-/* 3. NIGHT THEME (20:00 - 22:30) — Deep midnight navy dark mode */
+/* 3. NIGHT THEME (20:00 - 22:30) — Deep midnight navy dark mode across all pages */
 [data-weather-theme="night"],
-[data-weather-theme="night"] .weather-surface {
+[data-weather-theme="night"] .weather-surface,
+[data-weather-theme="night"] main,
+[data-weather-theme="night"] main [class*="bg-[#FFFAF0]"],
+[data-weather-theme="night"] main [class*="bg-[#fcfbf9]"],
+[data-weather-theme="night"] main [class*="bg-[#f8fafc]"] {
   background-color: #0b1220 !important;
+  background-image: none;
   color: #f1f5f9 !important;
 }
 
-[data-weather-theme="night"] .weather-hero {
+[data-weather-theme="night"] .weather-hero,
+[data-weather-theme="night"] main [class*="from-[#fff1f2]"] {
   background: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.2), transparent 40%),
     radial-gradient(circle at 15% 12%, rgba(163, 0, 41, 0.16), transparent 38%),
     linear-gradient(165deg, #090f1d 0%, #0f172a 55%, #111c33 100%) !important;
+  border-color: #1e293b !important;
 }
 
 [data-weather-theme="night"] header {
-  background: linear-gradient(180deg, rgba(7, 12, 24, 0.96) 0%, rgba(15, 23, 42, 0.93) 100%) !important;
+  background: linear-gradient(180deg, rgba(6, 10, 22, 0.97) 0%, rgba(15, 23, 42, 0.94) 100%) !important;
   border-color: #1e293b !important;
   color: #f1f5f9 !important;
+}
+
+[data-weather-theme="night"] .weather-marquee {
+  background: linear-gradient(90deg, #0f172a 0%, #312e81 50%, #0f172a 100%) !important;
+  border-color: #1e293b !important;
 }
 
 [data-weather-theme="night"] header .font-friem,
@@ -405,6 +276,7 @@ html, body {
   color: #fda4af !important;
 }
 
+[data-weather-theme="night"] .weather-bottom-nav,
 [data-weather-theme="night"] footer {
   background-color: #090f1d !important;
   border-color: #1e293b !important;
@@ -413,35 +285,61 @@ html, body {
 
 [data-weather-theme="night"] footer p,
 [data-weather-theme="night"] footer a,
-[data-weather-theme="night"] footer li {
-  color: #cbd5e1;
-}
-
-[data-weather-theme="night"] .weather-heading {
-  color: #f8fafc !important;
-}
-
-[data-weather-theme="night"] .weather-muted {
-  color: #94a3b8 !important;
-}
-
-[data-weather-theme="night"] .weather-divider {
-  border-color: #24324a !important;
+[data-weather-theme="night"] footer li,
+[data-weather-theme="night"] .weather-bottom-nav a:not([class*="text-[#A30029]"]),
+[data-weather-theme="night"] .weather-bottom-nav button:not([class*="text-[#A30029]"]) {
+  color: #cbd5e1 !important;
 }
 
 [data-weather-theme="night"] .weather-card,
-[data-weather-theme="night"] .weather-card-body {
+[data-weather-theme="night"] .weather-card-body,
+[data-weather-theme="night"] main [class*="bg-white"],
+[data-weather-theme="night"] header [class*="bg-white"] {
   background-color: #131e33 !important;
   border-color: #24324a !important;
   color: #f1f5f9 !important;
 }
 
-[data-weather-theme="night"] .weather-card h3 {
+[data-weather-theme="night"] main [class*="from-white"],
+[data-weather-theme="night"] main [class*="from-red-50"] {
+  background: linear-gradient(135deg, #131e33 0%, #231628 100%) !important;
+  border-color: #3b2234 !important;
+}
+
+[data-weather-theme="night"] .weather-heading,
+[data-weather-theme="night"] main h1,
+[data-weather-theme="night"] main h2,
+[data-weather-theme="night"] main h3,
+[data-weather-theme="night"] main [class*="text-[#0f172a]"],
+[data-weather-theme="night"] main [class*="text-[#181d26]"],
+[data-weather-theme="night"] main [class*="text-[#1e293b]"],
+[data-weather-theme="night"] header [class*="text-[#0f172a]"],
+[data-weather-theme="night"] header [class*="text-[#181d26]"] {
   color: #f8fafc !important;
 }
 
-[data-weather-theme="night"] .weather-card p {
+[data-weather-theme="night"] .weather-muted,
+[data-weather-theme="night"] main [class*="text-[#41454d]"],
+[data-weather-theme="night"] main [class*="text-[#475569]"],
+[data-weather-theme="night"] main [class*="text-[#677992]"],
+[data-weather-theme="night"] main [class*="text-[#64748b]"] {
   color: #94a3b8 !important;
+}
+
+[data-weather-theme="night"] .weather-divider,
+[data-weather-theme="night"] main [class*="border-[#dddddd]"],
+[data-weather-theme="night"] main [class*="border-[#e6dcd2]"],
+[data-weather-theme="night"] main [class*="border-[#ebdcd0]"],
+[data-weather-theme="night"] main [class*="border-[#f1ece6]"] {
+  border-color: #24324a !important;
+}
+
+[data-weather-theme="night"] main input:not([type="checkbox"]):not([type="radio"]),
+[data-weather-theme="night"] main select,
+[data-weather-theme="night"] main textarea {
+  background-color: #0f172a !important;
+  border-color: #2c3d59 !important;
+  color: #f8fafc !important;
 }
 
 [data-weather-theme="night"] .weather-secondary-btn {
@@ -455,35 +353,36 @@ html, body {
   color: #fda4af !important;
 }
 
-/* 4. COLD THEME (<18°C) — Crisp frost-ice blue */
+/* 4. COLD THEME (<18°C) — Crisp frost-ice blue across all pages */
 [data-weather-theme="cold"],
-[data-weather-theme="cold"] .weather-surface {
-  background-color: #eef6ff !important;
+[data-weather-theme="cold"] .weather-surface,
+[data-weather-theme="cold"] main [class*="bg-[#FFFAF0]"],
+[data-weather-theme="cold"] main [class*="bg-[#fcfbf9]"],
+[data-weather-theme="cold"] main [class*="bg-[#f8fafc]"] {
+  background-color: #e6f2ff !important;
+  background-image: none;
   color: #0f172a;
 }
 
-[data-weather-theme="cold"] .weather-hero {
-  background: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.25), transparent 44%),
-    linear-gradient(160deg, #dbeefe 0%, #eef6ff 55%, #f5faff 100%) !important;
+[data-weather-theme="cold"] .weather-hero,
+[data-weather-theme="cold"] main [class*="from-[#fff1f2]"] {
+  background: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.26), transparent 44%),
+    linear-gradient(160deg, #cfe7fe 0%, #e6f2ff 60%, #f2f8ff 100%) !important;
+  border-color: #93c5fd !important;
 }
 
 [data-weather-theme="cold"] header {
-  background-color: rgba(238, 246, 255, 0.92) !important;
-  border-color: #bfdbfe !important;
+  background: linear-gradient(180deg, rgba(203, 229, 254, 0.96) 0%, rgba(230, 242, 255, 0.93) 100%) !important;
+  border-color: #93c5fd !important;
 }
 
+[data-weather-theme="cold"] .weather-marquee {
+  background: linear-gradient(90deg, #0c4a6e 0%, #0284c7 50%, #0c4a6e 100%) !important;
+  border-color: rgba(12, 74, 110, 0.45) !important;
+}
+
+[data-weather-theme="cold"] .weather-bottom-nav,
 [data-weather-theme="cold"] footer {
-  background-color: #e4f0fd !important;
-  border-color: #bfdbfe !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nav-raindrop,
-  .nav-star,
-  .nav-shooting-star,
-  .nav-snowflake,
-  .nav-sunbeam,
-  .nav-sun-mote {
-    animation: none;
-  }
+  background-color: #daeafe !important;
+  border-color: #93c5fd !important;
 }
