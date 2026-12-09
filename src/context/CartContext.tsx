@@ -10,6 +10,7 @@ import {
   normalizeCartItem,
   isProductAvailableAtBranch,
   normalizeBranchId,
+  shouldResetCartOnBranchChange,
 } from '@/lib/cartUtils';
 
 interface CartContextType {
@@ -35,7 +36,7 @@ interface CartContextType {
 
 type QueuedSyncOp =
   | { kind: 'put'; payload: string; scopeKey: string; epoch: number }
-  | { kind: 'delete'; branchId: number; emptyPayload: string; scopeKey: string; epoch: number };
+  | { kind: 'delete'; branchId: number | 'all'; emptyPayload: string; scopeKey: string; epoch: number };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
@@ -126,7 +127,7 @@ function parseServerItems(data: unknown, branchId: number): CartItem[] {
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
-  const { currentBranch, isBranchReady } = useBranch();
+  const { currentBranch, isBranchReady, isAutoDetected } = useBranch();
   const toast = useToast();
   const userId = user?.id ?? null;
   const branchId = normalizeBranchId(currentBranch?.id);
@@ -140,6 +141,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const loadedScopeRef = useRef<string | undefined>(undefined);
   const prevUserIdRef = useRef<number | null | undefined>(undefined);
+  const prevBranchIdRef = useRef<number | undefined>(undefined);
+  const skipNextSaveRef = useRef<boolean>(false);
   const lastSyncedPayloadRef = useRef<string>('');
   const inFlightSyncRef = useRef<boolean>(false);
   const queuedSyncRef = useRef<QueuedSyncOp | null>(null);
@@ -242,20 +245,47 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     void flushSyncQueue();
   }
 
-  // 1. Nạp giỏ hàng riêng mỗi khi đổi tài khoản HOẶC đổi cơ sở (branchId)
+  // 1. Nạp giỏ hàng khi đổi tài khoản; làm mới giỏ hàng khi người dùng chuyển cơ sở
   useEffect(() => {
     if (authLoading || !isBranchReady) return;
     if (loadedScopeRef.current === scopeKey) return;
 
+    const hadLoadedScope = loadedScopeRef.current !== undefined;
     const prevUserId = prevUserIdRef.current;
+    const prevBranchId = prevBranchIdRef.current;
     prevUserIdRef.current = userId;
+    prevBranchIdRef.current = branchId;
     loadedScopeRef.current = scopeKey;
+    if (hadLoadedScope) {
+      // Prevent Effect 2 in this commit from saving the old scope's stale cart state
+      skipNextSaveRef.current = true;
+    }
     syncEpochRef.current += 1;
     abortControllerRef.current?.abort();
     lastSyncedPayloadRef.current = '';
     queuedSyncRef.current = null;
     setSyncError(null);
     setServerSyncReady(false);
+
+    if (shouldResetCartOnBranchChange(prevBranchId, branchId, isAutoDetected)) {
+      setCart([]);
+      clearAllGuestCarts();
+      if (typeof userId === 'number') {
+        const emptyPayload = toServerPayload([], branchId);
+        lastSyncedPayloadRef.current = emptyPayload;
+        queuedSyncRef.current = {
+          kind: 'delete',
+          branchId: 'all',
+          emptyPayload,
+          scopeKey,
+          epoch: syncEpochRef.current,
+        };
+        setServerSyncReady(true);
+        void flushSyncQueue();
+      }
+      setIsLoaded(true);
+      return;
+    }
 
     // Khách vãng lai: nạp giỏ hàng riêng của cơ sở đang chọn
     if (userId === null) {
@@ -303,10 +333,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         if (loadedScopeRef.current === scopeKey) setIsLoaded(true);
       }
     })();
-  }, [authLoading, isBranchReady, scopeKey, userId, branchId]);
+  }, [authLoading, isBranchReady, scopeKey, userId, branchId, isAutoDetected]);
 
   // 2. Lưu giỏ hàng theo đúng cơ sở đang chọn
   useEffect(() => {
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     if (!isLoaded || !isBranchReady) return;
     if (loadedScopeRef.current !== scopeKey) return;
 

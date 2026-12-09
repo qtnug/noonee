@@ -360,3 +360,16 @@ export function scoreAndSearchProducts(
 
   return scored.slice(0, limit).map((s) => s.product);
 }
+
+export function cleanGeneratedDishDescription(raw: string): string {
+  return String(raw || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/[*_`#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^["'“”]+|["'“”]+$/g, '')
+    .replace(/^(mô tả(\s+món\s+ăn)?\s*[:\-–]\s*)/i, '')
+    .replace(/^["'“”]+|["'“”]+$/g, '')
+    .trim()
+    .slice(0, 500);
+}

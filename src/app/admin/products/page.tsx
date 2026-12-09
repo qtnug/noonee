@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { exportSheetsToXlsx, parseSpreadsheetFile } from '@/lib/excelClient';
 import {
   CiCirclePlus as Plus,
@@ -17,6 +17,7 @@ import {
   CiReceipt as FileSpreadsheet,
   CiFileOn as FileUp,
   CiUndo as RotateCcw,
+  CiStar as Sparkles,
 } from 'react-icons/ci';
 import { Product, Category, ProductTopping } from '@/types';
 import { formatVND } from '@/lib/utils';
@@ -63,7 +64,40 @@ export default function AdminProductsPage() {
   const [newTopName, setNewTopName] = useState('');
   const [newTopPrice, setNewTopPrice] = useState<number>(10000);
   const [isSaving, setIsSaving] = useState(false);
+  const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
+  const descAbortRef = useRef<AbortController | null>(null);
   const [formError, setFormError] = useState('');
+
+  const handleSuggestDescription = async () => {
+    const trimmedName = formName.trim();
+    if (!trimmedName || isGeneratingDesc) return;
+    descAbortRef.current?.abort();
+    const controller = new AbortController();
+    descAbortRef.current = controller;
+    setIsGeneratingDesc(true);
+    try {
+      const res = await fetch('/api/admin/products/describe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmedName }),
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data?.description) {
+        throw new Error(data?.message || 'Không thể gợi ý mô tả món ăn');
+      }
+      setFormDesc(data.description);
+      toast.success('Đã gợi ý mô tả món ăn');
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      toast.error(err?.message || 'Có lỗi khi gọi AI gợi ý mô tả');
+    } finally {
+      if (descAbortRef.current === controller) {
+        descAbortRef.current = null;
+        setIsGeneratingDesc(false);
+      }
+    }
+  };
 
   const handleAddCustomTopping = () => {
     if (!newTopName.trim()) return;
@@ -140,7 +174,17 @@ export default function AdminProductsPage() {
     fetchData();
   }, []);
 
+  const closeProductModal = () => {
+    descAbortRef.current?.abort();
+    descAbortRef.current = null;
+    setIsGeneratingDesc(false);
+    setIsModalOpen(false);
+  };
+
   const openAddModal = () => {
+    descAbortRef.current?.abort();
+    descAbortRef.current = null;
+    setIsGeneratingDesc(false);
     setEditingProduct(null);
     setFormError('');
     setFormName('');
@@ -159,6 +203,9 @@ export default function AdminProductsPage() {
   };
 
   const openEditModal = (p: Product) => {
+    descAbortRef.current?.abort();
+    descAbortRef.current = null;
+    setIsGeneratingDesc(false);
     setEditingProduct(p);
     setFormError('');
     setFormName(p.name);
@@ -209,7 +256,7 @@ export default function AdminProductsPage() {
         throw new Error(data?.message || 'Không thể lưu thông tin món ăn');
       }
 
-      setIsModalOpen(false);
+      closeProductModal();
       toast.success(editingProduct ? 'Đã cập nhật món ăn thành công' : 'Đã thêm món ăn mới thành công');
       await fetchData();
     } catch (err: any) {
@@ -770,7 +817,7 @@ export default function AdminProductsPage() {
                 {editingProduct ? 'Chỉnh sửa món ăn' : 'Thêm món ăn mới'}
               </h2>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeProductModal}
                 className="p-1.5 text-[#9297a0] hover:text-[#181d26] rounded-[6px]"
               >
                 <X className="w-5 h-5" />
@@ -928,7 +975,28 @@ export default function AdminProductsPage() {
               </div>
 
               <div className="space-y-1">
-                <label className="font-medium text-[#181d26]">Mô tả món ăn</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-medium text-[#181d26]">Mô tả món ăn</label>
+                  <button
+                    type="button"
+                    onClick={handleSuggestDescription}
+                    disabled={!formName.trim() || isGeneratingDesc}
+                    title={!formName.trim() ? 'Nhập tên món ăn trước để gợi ý mô tả' : 'Gợi ý mô tả món ăn bằng AI'}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#fff1f2] hover:bg-[#ffe4e6] border border-[#fecdd3] text-[#A30029] rounded-[6px] text-[12px] font-medium transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isGeneratingDesc ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Đang gợi ý...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Gợi ý mô tả AI</span>
+                      </>
+                    )}
+                  </button>
+                </div>
                 <textarea
                   rows={3}
                   placeholder="Nguyên liệu, hương vị, khẩu phần..."
@@ -1021,7 +1089,7 @@ export default function AdminProductsPage() {
               <div className="pt-4 border-t border-[#dddddd] flex justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeProductModal}
                   className="h-10 px-4 border border-[#dddddd] text-[#181d26] font-medium rounded-[6px] hover:bg-[#f8fafc] transition cursor-pointer"
                 >
                   Hủy

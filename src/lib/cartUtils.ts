@@ -9,6 +9,14 @@ export function normalizeBranchId(raw: unknown): number {
   return Number(raw) === 2 ? 2 : 1;
 }
 
+export function shouldResetCartOnBranchChange(
+  prevBranchId: number | undefined,
+  nextBranchId: number,
+  isAutoDetected: boolean
+): boolean {
+  return prevBranchId !== undefined && prevBranchId !== nextBranchId && !isAutoDetected;
+}
+
 /**
  * Kiểm tra món ăn có được phục vụ tại cơ sở branchId hay không
  * (branchId = null/undefined => phục vụ ở cả 2 cơ sở)

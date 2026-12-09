@@ -59,11 +59,17 @@ export async function PUT(request: NextRequest) {
 }
 
 /**
- * DELETE /api/cart?branchId=1|2 — Xóa toàn bộ giỏ hàng của tài khoản tại cơ sở branchId
+ * DELETE /api/cart?branchId=1|2|all — Xóa giỏ hàng của tài khoản tại cơ sở branchId hoặc cả 2 cơ sở
  */
 export async function DELETE(request: NextRequest) {
   try {
     const user = await resolveLiveUser(request);
+    const queryBranch = new URL(request.url).searchParams.get('branchId');
+    if (queryBranch === 'all') {
+      await replaceUserCartItems(user.id, [], 1);
+      await replaceUserCartItems(user.id, [], 2);
+      return NextResponse.json({ success: true, data: [], branchId: 'all' });
+    }
     const branchId = resolveRequestBranchId(request);
     await replaceUserCartItems(user.id, [], branchId);
     return NextResponse.json({ success: true, data: [], branchId });
