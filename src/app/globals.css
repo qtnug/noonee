@@ -158,231 +158,255 @@ html, body {
 
 /* ============================================================================
    Site-Wide Weather & Time Adaptive Themes (rain | hot | night | cold)
-   Applied across all customer pages (never on /admin or /dine-in)
+   Covers pages, typography, accents, cards, drawers, dropdowns & portal popups
+   (Never active on /admin or /dine-in where data-weather-theme="default")
    ============================================================================ */
 .weather-theme-root {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-/* 1. RAIN THEME — Cool misty slate-blue across all pages */
-[data-weather-theme="rain"],
-[data-weather-theme="rain"] .weather-surface,
-[data-weather-theme="rain"] main [class*="bg-[#FFFAF0]"],
-[data-weather-theme="rain"] main [class*="bg-[#fcfbf9]"],
-[data-weather-theme="rain"] main [class*="bg-[#f8fafc]"] {
-  background-color: #e6eff8 !important;
-  background-image: none;
-  color: #0f172a;
+/* 1. RAIN — Stormy ocean navy text, cobalt accents & misty blue surfaces */
+html[data-weather-theme="rain"] {
+  --wt-page-bg: #e3eef8;
+  --wt-band-bg: linear-gradient(160deg, #cfe0f2 0%, #e3eef8 60%, #edf4fb 100%);
+  --wt-nav-bg: linear-gradient(180deg, rgba(196, 219, 242, 0.96) 0%, rgba(224, 237, 249, 0.94) 100%);
+  --wt-footer-bg: #d7e6f5;
+  --wt-surface-bg: #f4f9fe;
+  --wt-surface-alt: #e6f0fa;
+  --wt-input-bg: #ffffff;
+  --wt-border: #b8cfe6;
+  --wt-heading: #0c2545;
+  --wt-body: #35557a;
+  --wt-accent: #1d4ed8;
+  --wt-accent-btn: #1d4ed8;
+  --wt-accent-btn-hover: #1e40af;
+  --wt-accent-soft: #dbeafe;
+  --wt-accent-border: #93c5fd;
+  --wt-marquee-bg: linear-gradient(90deg, #172e4d 0%, #1d4ed8 50%, #172e4d 100%);
 }
 
-[data-weather-theme="rain"] .weather-hero,
-[data-weather-theme="rain"] main [class*="from-[#fff1f2]"] {
-  background: linear-gradient(160deg, #d4e4f4 0%, #e6eff8 60%, #eff5fb 100%) !important;
-  border-color: #bfd4e8 !important;
+/* 2. HOT (>35°C) — Espresso-amber text, sun-orange accents & warm ivory surfaces */
+html[data-weather-theme="hot"] {
+  --wt-page-bg: #fff2d6;
+  --wt-band-bg: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.28), transparent 44%),
+    linear-gradient(160deg, #ffe2b8 0%, #fff2d6 60%, #fffbeb 100%);
+  --wt-nav-bg: linear-gradient(180deg, rgba(254, 227, 182, 0.96) 0%, rgba(255, 242, 214, 0.94) 100%);
+  --wt-footer-bg: #ffe6bd;
+  --wt-surface-bg: #fffaf0;
+  --wt-surface-alt: #fef0d5;
+  --wt-input-bg: #ffffff;
+  --wt-border: #fdba74;
+  --wt-heading: #451a03;
+  --wt-body: #7c3a12;
+  --wt-accent: #c2410c;
+  --wt-accent-btn: #ea580c;
+  --wt-accent-btn-hover: #c2410c;
+  --wt-accent-soft: #ffedd5;
+  --wt-accent-border: #fdba74;
+  --wt-marquee-bg: linear-gradient(90deg, #7c2d12 0%, #ea580c 50%, #7c2d12 100%);
 }
 
-[data-weather-theme="rain"] header {
-  background: linear-gradient(180deg, rgba(203, 223, 243, 0.96) 0%, rgba(226, 238, 249, 0.93) 100%) !important;
-  border-color: #b8cfe5 !important;
+/* 3. COLD (<18°C) — Arctic fjord text, glacier-cyan accents & frost surfaces */
+html[data-weather-theme="cold"] {
+  --wt-page-bg: #e4f2ff;
+  --wt-band-bg: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.28), transparent 44%),
+    linear-gradient(160deg, #cce6fe 0%, #e4f2ff 60%, #f0f8ff 100%);
+  --wt-nav-bg: linear-gradient(180deg, rgba(199, 228, 254, 0.96) 0%, rgba(228, 242, 255, 0.94) 100%);
+  --wt-footer-bg: #d6eafe;
+  --wt-surface-bg: #f5faff;
+  --wt-surface-alt: #e5f2ff;
+  --wt-input-bg: #ffffff;
+  --wt-border: #93c5fd;
+  --wt-heading: #082f49;
+  --wt-body: #1e567c;
+  --wt-accent: #0369a1;
+  --wt-accent-btn: #0284c7;
+  --wt-accent-btn-hover: #0369a1;
+  --wt-accent-soft: #e0f2fe;
+  --wt-accent-border: #7dd3fc;
+  --wt-marquee-bg: linear-gradient(90deg, #0c4a6e 0%, #0284c7 50%, #0c4a6e 100%);
 }
 
-[data-weather-theme="rain"] .weather-marquee {
-  background: linear-gradient(90deg, #172e4d 0%, #1d4ed8 50%, #172e4d 100%) !important;
-  border-color: rgba(23, 46, 77, 0.5) !important;
+/* 4. NIGHT (20:00 - 22:30) — Starlight white/silver text, rose-coral accents & dark slate popups */
+html[data-weather-theme="night"] {
+  --wt-page-bg: #0b1220;
+  --wt-band-bg: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.22), transparent 40%),
+    radial-gradient(circle at 15% 12%, rgba(225, 29, 72, 0.16), transparent 38%),
+    linear-gradient(165deg, #080d1a 0%, #0f172a 55%, #111c33 100%);
+  --wt-nav-bg: linear-gradient(180deg, rgba(6, 10, 22, 0.97) 0%, rgba(15, 23, 42, 0.94) 100%);
+  --wt-footer-bg: #080d1a;
+  --wt-surface-bg: #131e33;
+  --wt-surface-alt: #0e1729;
+  --wt-input-bg: #0b1220;
+  --wt-border: #24324a;
+  --wt-heading: #f8fafc;
+  --wt-body: #cbd5e1;
+  --wt-accent: #fb7185;
+  --wt-accent-btn: #e11d48;
+  --wt-accent-btn-hover: #be123c;
+  --wt-accent-soft: rgba(225, 29, 72, 0.16);
+  --wt-accent-border: rgba(251, 113, 133, 0.4);
+  --wt-marquee-bg: linear-gradient(90deg, #0f172a 0%, #312e81 50%, #0f172a 100%);
 }
 
-[data-weather-theme="rain"] .weather-bottom-nav,
-[data-weather-theme="rain"] footer {
-  background-color: #dce9f6 !important;
-  border-color: #bfd4e8 !important;
+/* Shared Theme Application Rules (active whenever theme !== "default") */
+html[data-weather-theme="rain"] body,
+html[data-weather-theme="hot"] body,
+html[data-weather-theme="cold"] body,
+html[data-weather-theme="night"] body,
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-theme-root,
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-surface,
+html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="bg-[#FFFAF0]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="bg-[#fcfbf9]"] {
+  background-color: var(--wt-page-bg) !important;
+  color: var(--wt-heading) !important;
 }
 
-/* 2. HOT THEME (>35°C) — Sunlit warm amber glow across all pages */
-[data-weather-theme="hot"],
-[data-weather-theme="hot"] .weather-surface,
-[data-weather-theme="hot"] main [class*="bg-[#FFFAF0]"],
-[data-weather-theme="hot"] main [class*="bg-[#fcfbf9]"],
-[data-weather-theme="hot"] main [class*="bg-[#f8fafc]"] {
-  background-color: #fff3da !important;
-  background-image: none;
-  color: #1c1917;
+/* Hero & section header bands */
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-hero,
+html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="from-[#fff1f2]"] {
+  background: var(--wt-band-bg) !important;
+  border-color: var(--wt-border) !important;
 }
 
-[data-weather-theme="hot"] .weather-hero,
-[data-weather-theme="hot"] main [class*="from-[#fff1f2]"] {
-  background: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.26), transparent 44%),
-    linear-gradient(160deg, #ffe5bf 0%, #fff3da 60%, #fffbeb 100%) !important;
-  border-color: #fdba74 !important;
+/* Navbar, Promo Marquee, Mobile Bottom Nav & Footer */
+html[data-weather-theme]:not([data-weather-theme="default"]) header {
+  background: var(--wt-nav-bg) !important;
+  border-color: var(--wt-border) !important;
+  color: var(--wt-heading) !important;
 }
 
-[data-weather-theme="hot"] header {
-  background: linear-gradient(180deg, rgba(254, 232, 192, 0.96) 0%, rgba(255, 244, 219, 0.93) 100%) !important;
-  border-color: #fdba74 !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-marquee,
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="from-[#A30029]"] {
+  background: var(--wt-marquee-bg) !important;
+  border-color: var(--wt-border) !important;
 }
 
-[data-weather-theme="hot"] .weather-marquee {
-  background: linear-gradient(90deg, #7c2d12 0%, #ea580c 50%, #7c2d12 100%) !important;
-  border-color: rgba(124, 45, 18, 0.45) !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-bottom-nav,
+html[data-weather-theme]:not([data-weather-theme="default"]) footer {
+  background-color: var(--wt-footer-bg) !important;
+  border-color: var(--wt-border) !important;
+  color: var(--wt-body) !important;
 }
 
-[data-weather-theme="hot"] .weather-bottom-nav,
-[data-weather-theme="hot"] footer {
-  background-color: #ffeac7 !important;
-  border-color: #fdba74 !important;
+/* Cards, Drawers, Dropdowns, Toasts, Chatbot & Portal Modals (ProductOptionsModal, CartDrawer, etc.) */
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-card,
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-card-body,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-white,
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-white/95"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-white/90"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-white/85"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-white/80"] {
+  background-color: var(--wt-surface-bg) !important;
+  border-color: var(--wt-border) !important;
+  color: var(--wt-heading) !important;
 }
 
-/* 3. NIGHT THEME (20:00 - 22:30) — Deep midnight navy dark mode across all pages */
-[data-weather-theme="night"],
-[data-weather-theme="night"] .weather-surface,
-[data-weather-theme="night"] main,
-[data-weather-theme="night"] main [class*="bg-[#FFFAF0]"],
-[data-weather-theme="night"] main [class*="bg-[#fcfbf9]"],
-[data-weather-theme="night"] main [class*="bg-[#f8fafc]"] {
-  background-color: #0b1220 !important;
-  background-image: none;
-  color: #f1f5f9 !important;
+/* Subtle secondary panels inside popups, drawers, chat & pages */
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#f8fafc]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#fdfcfb]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-gray-50,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-gray-100,
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="z-50"] [class*="bg-[#FFFAF0]"] {
+  background-color: var(--wt-surface-alt) !important;
+  border-color: var(--wt-border) !important;
 }
 
-[data-weather-theme="night"] .weather-hero,
-[data-weather-theme="night"] main [class*="from-[#fff1f2]"] {
-  background: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.2), transparent 40%),
-    radial-gradient(circle at 15% 12%, rgba(163, 0, 41, 0.16), transparent 38%),
-    linear-gradient(165deg, #090f1d 0%, #0f172a 55%, #111c33 100%) !important;
-  border-color: #1e293b !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="from-white"],
+html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="from-red-50"] {
+  background: linear-gradient(135deg, var(--wt-surface-bg) 0%, var(--wt-surface-alt) 100%) !important;
+  border-color: var(--wt-accent-border) !important;
 }
 
-[data-weather-theme="night"] header {
-  background: linear-gradient(180deg, rgba(6, 10, 22, 0.97) 0%, rgba(15, 23, 42, 0.94) 100%) !important;
-  border-color: #1e293b !important;
-  color: #f1f5f9 !important;
+/* Typography — Primary Headings & Strong Text (pages + all popups/modals/drawers) */
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-heading,
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#0f172a]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#181d26]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#1e293b]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#1f2937]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#333840]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body .text-gray-900,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .text-gray-800 {
+  color: var(--wt-heading) !important;
 }
 
-[data-weather-theme="night"] .weather-marquee {
-  background: linear-gradient(90deg, #0f172a 0%, #312e81 50%, #0f172a 100%) !important;
-  border-color: #1e293b !important;
+/* Typography — Body, Secondary & Muted Text (pages + all popups/modals/drawers) */
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-muted,
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#41454d]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#475569]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#555a64]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#64748b]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#677992]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#9297a0]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body .text-gray-700,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .text-gray-600,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .text-gray-500,
+html[data-weather-theme]:not([data-weather-theme="default"]) footer p,
+html[data-weather-theme]:not([data-weather-theme="default"]) footer a,
+html[data-weather-theme]:not([data-weather-theme="default"]) footer li {
+  color: var(--wt-body) !important;
 }
 
-[data-weather-theme="night"] header .font-friem,
-[data-weather-theme="night"] header nav > a,
-[data-weather-theme="night"] header nav > div > a,
-[data-weather-theme="night"] footer .font-friem,
-[data-weather-theme="night"] footer h4 {
-  color: #f8fafc !important;
+/* Theme Accent Text, Prices, Links & Active Icons */
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#A30029]"] {
+  color: var(--wt-accent) !important;
 }
 
-[data-weather-theme="night"] header nav > a:hover,
-[data-weather-theme="night"] header nav > div > a:hover {
-  background-color: rgba(255, 255, 255, 0.08) !important;
-  color: #fda4af !important;
+/* Primary CTA Buttons & Badges (preserving crisp white label text) */
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#A30029]"] {
+  background-color: var(--wt-accent-btn) !important;
+  border-color: var(--wt-accent-btn) !important;
+  color: #ffffff !important;
 }
 
-[data-weather-theme="night"] .weather-bottom-nav,
-[data-weather-theme="night"] footer {
-  background-color: #090f1d !important;
-  border-color: #1e293b !important;
-  color: #cbd5e1 !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#A30029]"]:hover {
+  background-color: var(--wt-accent-btn-hover) !important;
 }
 
-[data-weather-theme="night"] footer p,
-[data-weather-theme="night"] footer a,
-[data-weather-theme="night"] footer li,
-[data-weather-theme="night"] .weather-bottom-nav a:not([class*="text-[#A30029]"]),
-[data-weather-theme="night"] .weather-bottom-nav button:not([class*="text-[#A30029]"]) {
-  color: #cbd5e1 !important;
+/* Soft Accent Chips, Topping Badges & Highlighted Rows */
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#fff1f2]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#fdf2f2]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-red-50,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-rose-50 {
+  background-color: var(--wt-accent-soft) !important;
 }
 
-[data-weather-theme="night"] .weather-card,
-[data-weather-theme="night"] .weather-card-body,
-[data-weather-theme="night"] main [class*="bg-white"],
-[data-weather-theme="night"] header [class*="bg-white"] {
-  background-color: #131e33 !important;
-  border-color: #24324a !important;
-  color: #f1f5f9 !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#fecdd3]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#fda4af]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#A30029]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body .border-red-200,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .border-rose-200 {
+  border-color: var(--wt-accent-border) !important;
 }
 
-[data-weather-theme="night"] main [class*="from-white"],
-[data-weather-theme="night"] main [class*="from-red-50"] {
-  background: linear-gradient(135deg, #131e33 0%, #231628 100%) !important;
-  border-color: #3b2234 !important;
+/* Borders & Dividers across pages and popups */
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-divider,
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#dddddd]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#e6dcd2]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#ebdcd0]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#e2d5c8]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#f1ece6]"],
+html[data-weather-theme]:not([data-weather-theme="default"]) body .border-gray-200,
+html[data-weather-theme]:not([data-weather-theme="default"]) body .border-gray-100 {
+  border-color: var(--wt-border) !important;
 }
 
-[data-weather-theme="night"] .weather-heading,
-[data-weather-theme="night"] main h1,
-[data-weather-theme="night"] main h2,
-[data-weather-theme="night"] main h3,
-[data-weather-theme="night"] main [class*="text-[#0f172a]"],
-[data-weather-theme="night"] main [class*="text-[#181d26]"],
-[data-weather-theme="night"] main [class*="text-[#1e293b]"],
-[data-weather-theme="night"] header [class*="text-[#0f172a]"],
-[data-weather-theme="night"] header [class*="text-[#181d26]"] {
-  color: #f8fafc !important;
+/* Form Inputs, Selects & Textareas (pages + popups + chatbot) */
+html[data-weather-theme]:not([data-weather-theme="default"]) body input:not([type="checkbox"]):not([type="radio"]),
+html[data-weather-theme]:not([data-weather-theme="default"]) body select,
+html[data-weather-theme]:not([data-weather-theme="default"]) body textarea {
+  background-color: var(--wt-input-bg) !important;
+  border-color: var(--wt-border) !important;
+  color: var(--wt-heading) !important;
 }
 
-[data-weather-theme="night"] .weather-muted,
-[data-weather-theme="night"] main [class*="text-[#41454d]"],
-[data-weather-theme="night"] main [class*="text-[#475569]"],
-[data-weather-theme="night"] main [class*="text-[#677992]"],
-[data-weather-theme="night"] main [class*="text-[#64748b]"] {
-  color: #94a3b8 !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-secondary-btn {
+  background-color: var(--wt-surface-bg) !important;
+  border-color: var(--wt-border) !important;
+  color: var(--wt-heading) !important;
 }
 
-[data-weather-theme="night"] .weather-divider,
-[data-weather-theme="night"] main [class*="border-[#dddddd]"],
-[data-weather-theme="night"] main [class*="border-[#e6dcd2]"],
-[data-weather-theme="night"] main [class*="border-[#ebdcd0]"],
-[data-weather-theme="night"] main [class*="border-[#f1ece6]"] {
-  border-color: #24324a !important;
-}
-
-[data-weather-theme="night"] main input:not([type="checkbox"]):not([type="radio"]),
-[data-weather-theme="night"] main select,
-[data-weather-theme="night"] main textarea {
-  background-color: #0f172a !important;
-  border-color: #2c3d59 !important;
-  color: #f8fafc !important;
-}
-
-[data-weather-theme="night"] .weather-secondary-btn {
-  background-color: #162238 !important;
-  border-color: #2c3d59 !important;
-  color: #f8fafc !important;
-}
-
-[data-weather-theme="night"] .weather-secondary-btn:hover {
-  background-color: #1e2d48 !important;
-  color: #fda4af !important;
-}
-
-/* 4. COLD THEME (<18°C) — Crisp frost-ice blue across all pages */
-[data-weather-theme="cold"],
-[data-weather-theme="cold"] .weather-surface,
-[data-weather-theme="cold"] main [class*="bg-[#FFFAF0]"],
-[data-weather-theme="cold"] main [class*="bg-[#fcfbf9]"],
-[data-weather-theme="cold"] main [class*="bg-[#f8fafc]"] {
-  background-color: #e6f2ff !important;
-  background-image: none;
-  color: #0f172a;
-}
-
-[data-weather-theme="cold"] .weather-hero,
-[data-weather-theme="cold"] main [class*="from-[#fff1f2]"] {
-  background: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.26), transparent 44%),
-    linear-gradient(160deg, #cfe7fe 0%, #e6f2ff 60%, #f2f8ff 100%) !important;
-  border-color: #93c5fd !important;
-}
-
-[data-weather-theme="cold"] header {
-  background: linear-gradient(180deg, rgba(203, 229, 254, 0.96) 0%, rgba(230, 242, 255, 0.93) 100%) !important;
-  border-color: #93c5fd !important;
-}
-
-[data-weather-theme="cold"] .weather-marquee {
-  background: linear-gradient(90deg, #0c4a6e 0%, #0284c7 50%, #0c4a6e 100%) !important;
-  border-color: rgba(12, 74, 110, 0.45) !important;
-}
-
-[data-weather-theme="cold"] .weather-bottom-nav,
-[data-weather-theme="cold"] footer {
-  background-color: #daeafe !important;
-  border-color: #93c5fd !important;
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-secondary-btn:hover {
+  background-color: var(--wt-surface-alt) !important;
+  color: var(--wt-accent) !important;
 }
