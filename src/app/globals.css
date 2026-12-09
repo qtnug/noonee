@@ -163,31 +163,57 @@ html, body {
   transition: background-color 0.35s ease, color 0.35s ease;
 }
 
-/* Ambient visual layer (non-interactive) */
-.weather-ambient {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 35;
-  overflow: hidden;
+/* Navbar-only particle effects (rain drops & twinkling stars) */
+@keyframes navRainDropFall {
+  0% {
+    transform: translate3d(6px, -22px, 0) rotate(15deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(-12px, 72px, 0) rotate(15deg);
+    opacity: 0;
+  }
 }
 
-@keyframes weatherRainFall {
-  0% { background-position: 0 0, 20px 10px; }
-  100% { background-position: -32px 140px, -12px 150px; }
+@keyframes navStarTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.2);
+  }
 }
 
-@keyframes weatherSnowDrift {
-  0% { background-position: 0 0, 40px 20px; }
-  100% { background-position: 36px 220px, 60px 190px; }
+.nav-raindrop {
+  position: absolute;
+  top: 0;
+  width: 1.5px;
+  border-radius: 9999px;
+  background: linear-gradient(to bottom, rgba(59, 130, 246, 0), rgba(37, 99, 235, 0.55));
+  animation-name: navRainDropFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
 }
 
-@keyframes weatherStarTwinkle {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.9; }
+.nav-star {
+  position: absolute;
+  filter: drop-shadow(0 0 4px rgba(253, 230, 138, 0.55));
+  animation-name: navStarTwinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
 }
 
-/* 1. RAIN THEME — Cool misty slate-blue with soft rain streaks */
+/* 1. RAIN THEME — Cool misty slate-blue */
 [data-weather-theme="rain"],
 [data-weather-theme="rain"] .weather-surface {
   background-color: #eaf1f8 !important;
@@ -199,31 +225,13 @@ html, body {
 }
 
 [data-weather-theme="rain"] header {
-  background-color: rgba(234, 241, 248, 0.9) !important;
+  background: linear-gradient(180deg, rgba(214, 229, 245, 0.95) 0%, rgba(234, 241, 248, 0.92) 100%) !important;
   border-color: #c5d7e8 !important;
 }
 
 [data-weather-theme="rain"] footer {
   background-color: #e3edf7 !important;
   border-color: #c5d7e8 !important;
-}
-
-.weather-ambient--rain {
-  background-image:
-    repeating-linear-gradient(
-      105deg,
-      transparent 0 42px,
-      rgba(59, 130, 246, 0.14) 42px 43.5px,
-      transparent 43.5px 96px
-    ),
-    repeating-linear-gradient(
-      105deg,
-      transparent 0 64px,
-      rgba(30, 64, 175, 0.09) 64px 65px,
-      transparent 65px 130px
-    );
-  background-size: 140px 140px, 180px 160px;
-  animation: weatherRainFall 1.35s linear infinite;
 }
 
 /* 2. HOT THEME (>35°C) — Sunlit warm amber glow */
@@ -234,7 +242,7 @@ html, body {
 }
 
 [data-weather-theme="hot"] .weather-hero {
-  background: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.28), transparent 44%),
+  background: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.24), transparent 44%),
     linear-gradient(160deg, #ffedd5 0%, #fff6e5 55%, #fffbeb 100%) !important;
 }
 
@@ -248,11 +256,6 @@ html, body {
   border-color: #fed7aa !important;
 }
 
-.weather-ambient--hot {
-  background: radial-gradient(circle at 88% 8%, rgba(249, 115, 22, 0.16), transparent 36%),
-    radial-gradient(circle at 12% 18%, rgba(250, 204, 21, 0.12), transparent 32%);
-}
-
 /* 3. NIGHT THEME (20:00 - 22:30) — Deep midnight navy dark mode */
 [data-weather-theme="night"],
 [data-weather-theme="night"] .weather-surface {
@@ -261,13 +264,13 @@ html, body {
 }
 
 [data-weather-theme="night"] .weather-hero {
-  background: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.22), transparent 40%),
-    radial-gradient(circle at 15% 12%, rgba(163, 0, 41, 0.18), transparent 38%),
+  background: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.2), transparent 40%),
+    radial-gradient(circle at 15% 12%, rgba(163, 0, 41, 0.16), transparent 38%),
     linear-gradient(165deg, #090f1d 0%, #0f172a 55%, #111c33 100%) !important;
 }
 
 [data-weather-theme="night"] header {
-  background-color: rgba(11, 18, 32, 0.92) !important;
+  background: linear-gradient(180deg, rgba(7, 12, 24, 0.96) 0%, rgba(15, 23, 42, 0.93) 100%) !important;
   border-color: #1e293b !important;
   color: #f1f5f9 !important;
 }
@@ -336,18 +339,7 @@ html, body {
   color: #fda4af !important;
 }
 
-.weather-ambient--night {
-  background-image:
-    radial-gradient(1.5px 1.5px at 14% 18%, rgba(255, 255, 255, 0.65), transparent),
-    radial-gradient(1px 1px at 32% 10%, rgba(226, 232, 240, 0.55), transparent),
-    radial-gradient(1.5px 1.5px at 56% 14%, rgba(253, 224, 71, 0.55), transparent),
-    radial-gradient(1px 1px at 78% 22%, rgba(255, 255, 255, 0.6), transparent),
-    radial-gradient(1.5px 1.5px at 88% 9%, rgba(191, 219, 254, 0.65), transparent),
-    radial-gradient(1px 1px at 44% 26%, rgba(255, 255, 255, 0.45), transparent);
-  animation: weatherStarTwinkle 4s ease-in-out infinite;
-}
-
-/* 4. COLD THEME (<18°C) — Crisp frost-ice blue with gentle snow drift */
+/* 4. COLD THEME (<18°C) — Crisp frost-ice blue */
 [data-weather-theme="cold"],
 [data-weather-theme="cold"] .weather-surface {
   background-color: #eef6ff !important;
@@ -355,7 +347,7 @@ html, body {
 }
 
 [data-weather-theme="cold"] .weather-hero {
-  background: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.28), transparent 44%),
+  background: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.25), transparent 44%),
     linear-gradient(160deg, #dbeefe 0%, #eef6ff 55%, #f5faff 100%) !important;
 }
 
@@ -369,19 +361,9 @@ html, body {
   border-color: #bfdbfe !important;
 }
 
-.weather-ambient--cold {
-  background-image:
-    radial-gradient(2.5px 2.5px at 20px 30px, rgba(14, 165, 233, 0.28), transparent),
-    radial-gradient(2px 2px at 110px 80px, rgba(56, 189, 248, 0.26), transparent),
-    radial-gradient(3px 3px at 190px 140px, rgba(255, 255, 255, 0.85), transparent);
-  background-size: 220px 220px, 190px 190px;
-  animation: weatherSnowDrift 12s linear infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .weather-ambient--rain,
-  .weather-ambient--night,
-  .weather-ambient--cold {
+  .nav-raindrop,
+  .nav-star {
     animation: none;
   }
 }

@@ -110,12 +110,6 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
         data-weather-theme={theme}
         className="weather-theme-root flex flex-col min-h-screen relative"
       >
-        {theme !== 'default' && (
-          <div
-            aria-hidden="true"
-            className={`weather-ambient weather-ambient--${theme}`}
-          />
-        )}
         {children}
       </div>
     </WeatherThemeContext.Provider>

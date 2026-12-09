@@ -25,11 +25,47 @@ import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
 import { formatVND } from '@/lib/utils';
 import BranchSelector from '@/components/BranchSelector';
+import { useWeatherTheme } from '@/context/WeatherThemeContext';
+
+const NAV_RAINDROPS = [
+  { left: '3%', height: 13, delay: '0s', duration: '0.85s' },
+  { left: '9%', height: 17, delay: '0.35s', duration: '0.95s' },
+  { left: '15%', height: 12, delay: '0.15s', duration: '0.78s' },
+  { left: '22%', height: 16, delay: '0.55s', duration: '0.9s' },
+  { left: '28%', height: 14, delay: '0.25s', duration: '1.05s' },
+  { left: '35%', height: 18, delay: '0.7s', duration: '0.82s' },
+  { left: '41%', height: 12, delay: '0.1s', duration: '0.92s' },
+  { left: '48%', height: 15, delay: '0.45s', duration: '0.88s' },
+  { left: '54%', height: 17, delay: '0.2s', duration: '0.8s' },
+  { left: '61%', height: 13, delay: '0.6s', duration: '0.96s' },
+  { left: '67%', height: 16, delay: '0.05s', duration: '0.86s' },
+  { left: '73%', height: 14, delay: '0.4s', duration: '1.0s' },
+  { left: '80%', height: 18, delay: '0.3s', duration: '0.84s' },
+  { left: '86%', height: 12, delay: '0.65s', duration: '0.9s' },
+  { left: '92%', height: 16, delay: '0.18s', duration: '0.87s' },
+  { left: '97%', height: 13, delay: '0.5s', duration: '0.94s' },
+];
+
+const NAV_STARS = [
+  { left: '4%', top: '24%', size: 9, delay: '0s', duration: '2.8s', gold: true },
+  { left: '11%', top: '66%', size: 6, delay: '0.9s', duration: '3.4s', gold: false },
+  { left: '19%', top: '20%', size: 7, delay: '1.5s', duration: '2.6s', gold: false },
+  { left: '27%', top: '72%', size: 10, delay: '0.4s', duration: '3.2s', gold: true },
+  { left: '36%', top: '18%', size: 6, delay: '1.9s', duration: '3.6s', gold: false },
+  { left: '45%', top: '68%', size: 8, delay: '0.7s', duration: '2.9s', gold: true },
+  { left: '53%', top: '22%', size: 7, delay: '1.2s', duration: '3.5s', gold: false },
+  { left: '62%', top: '74%', size: 9, delay: '0.2s', duration: '2.7s', gold: true },
+  { left: '71%', top: '18%', size: 6, delay: '1.7s', duration: '3.1s', gold: false },
+  { left: '79%', top: '65%', size: 10, delay: '0.6s', duration: '3.3s', gold: true },
+  { left: '88%', top: '24%', size: 7, delay: '1.1s', duration: '2.8s', gold: false },
+  { left: '95%', top: '64%', size: 8, delay: '0.3s', duration: '3.0s', gold: true },
+];
 
 export default function Navbar() {
   const pathname = usePathname();
   const { totalItems, setIsCartOpen } = useCart();
   const { user, logout } = useAuth();
+  const { theme } = useWeatherTheme();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -154,7 +190,50 @@ export default function Navbar() {
           : 'bg-[#FFFAF0]/90 backdrop-blur-md border-[#ebdcd0]/80'
       }`}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
+      {/* Subtle Weather Effects strictly inside the Navbar bar */}
+      {theme === 'rain' && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 overflow-hidden">
+          {NAV_RAINDROPS.map((drop, i) => (
+            <span
+              key={i}
+              className="nav-raindrop"
+              style={{
+                left: drop.left,
+                height: `${drop.height}px`,
+                animationDelay: drop.delay,
+                animationDuration: drop.duration,
+              }}
+            />
+          ))}
+        </div>
+      )}
+      {theme === 'night' && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-16 overflow-hidden">
+          {NAV_STARS.map((star, i) => (
+            <svg
+              key={i}
+              viewBox="0 0 24 24"
+              className="nav-star"
+              style={{
+                left: star.left,
+                top: star.top,
+                width: `${star.size}px`,
+                height: `${star.size}px`,
+                color: star.gold ? '#fde68a' : '#dbeafe',
+                animationDelay: star.delay,
+                animationDuration: star.duration,
+              }}
+            >
+              <path
+                fill="currentColor"
+                d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4L12 1Z"
+              />
+            </svg>
+          ))}
+        </div>
+      )}
+
+      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
         {/* Left: Brand Wordmark */}
         <div className="flex items-center gap-6 shrink-0">
           <Link href="/" className="flex items-center gap-1 group py-1">

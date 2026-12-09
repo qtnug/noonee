@@ -54,7 +54,7 @@ export const THEME_META: Record<WeatherThemeId, ThemeMeta> = {
     id: 'rain',
     icon: '🌧️',
     label: 'Trời mưa',
-    heroBadge: 'Trời đang mưa',
+    heroBadge: 'Trời mưa rào, nhớ mang áo mưa nha!',
     heroSubtitle: 'Mưa rơi ngoài hiên — ở nhà gọi ngay tô phở, bún cay hay đồ nướng nóng hổi giao tận cửa.',
     sectionTitle: 'Gợi ý món ngon ngày mưa',
     sectionSubtitle: 'Tuyển chọn món nước nóng hổi, cay ấm và đồ chiên nướng cực hợp trời mưa tại',
@@ -64,7 +64,7 @@ export const THEME_META: Record<WeatherThemeId, ThemeMeta> = {
     id: 'hot',
     icon: '☀️',
     label: 'Trưa nắng nóng',
-    heroBadge: 'Nắng nóng',
+    heroBadge: 'Trời nắng gắt quá, có NooNee lo!',
     heroSubtitle: 'Nắng gắt ngoài trời — nạp ngay trà trái cây, nước ép tươi, chè mát và món nhẹ dễ ăn.',
     sectionTitle: 'Gợi ý giải nhiệt trưa nắng nóng',
     sectionSubtitle: 'Đồ uống mát lạnh, chè thanh ngọt và món nhẹ giải nhiệt cực đã tại',
@@ -74,7 +74,7 @@ export const THEME_META: Record<WeatherThemeId, ThemeMeta> = {
     id: 'night',
     icon: '🌙',
     label: 'Buổi tối',
-    heroBadge: 'Buổi đêm · 20:00 - 22:30',
+    heroBadge: 'Tối muộn rồi, đói bụng có NooNee lo nha!',
     heroSubtitle: 'Bụng đói buổi tối — đồ ăn vặt lai rai và món nóng nhanh gọn giao tận nơi vẫn còn nóng.',
     sectionTitle: 'Gợi ý món ngon buổi đêm',
     sectionSubtitle: 'Đồ ăn vặt đậm vị và món nóng nhanh gọn cho khung giờ tối muộn tại',
@@ -84,13 +84,29 @@ export const THEME_META: Record<WeatherThemeId, ThemeMeta> = {
     id: 'cold',
     icon: '❄️',
     label: 'Trời lạnh',
-    heroBadge: 'Trời đang lạnh',
+    heroBadge: 'Trời trở lạnh rồi, nhớ mặc ấm nha!',
     heroSubtitle: 'Se lạnh rồi — làm ấm bụng ngay với phở bò, bún bò Huế, cà ri nóng và đồ nướng thơm lừng.',
     sectionTitle: 'Gợi ý món ấm bụng trời lạnh',
     sectionSubtitle: 'Món nước đậm đà, cay ấm và cơm nóng giúp giữ ấm trọn vẹn tại',
     cardBadge: '❄️ Ấm bụng',
   },
 };
+
+export function getThemeHeroTagline(
+  theme: WeatherThemeId,
+  temperature?: number | null
+): string {
+  const hasTemp = typeof temperature === 'number' && Number.isFinite(temperature);
+  const t = hasTemp ? Math.round(temperature!) : null;
+
+  if (theme === 'hot') {
+    return t !== null ? `Nóng tận ${t} độ, có NooNee lo!` : THEME_META.hot.heroBadge;
+  }
+  if (theme === 'cold') {
+    return t !== null ? `Trời lạnh ${t} độ rồi, nhớ mặc ấm nha!` : THEME_META.cold.heroBadge;
+  }
+  return THEME_META[theme].heroBadge;
+}
 
 export function getLockedThemeFromPath(pathname?: string | null): LockedThemeId | null {
   if (!pathname) return null;

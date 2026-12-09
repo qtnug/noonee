@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Product } from '@/types';
 import { useWeatherTheme } from '@/context/WeatherThemeContext';
-import { LockedThemeId, THEME_META } from '@/lib/weatherTheme';
+import { getThemeHeroTagline, LockedThemeId, THEME_META } from '@/lib/weatherTheme';
 import HeroFoodCollage from '@/components/HeroFoodCollage';
 import ScrollReveal from '@/components/ScrollReveal';
 import HomeFeaturedContent from '@/components/HomeFeaturedContent';
@@ -27,11 +27,7 @@ export default function HomePageView({
   const effectiveTheme = forcedTheme ?? theme;
   const meta = THEME_META[effectiveTheme];
   const locked = Boolean(forcedTheme) || isLocked;
-
-  const tempLabel =
-    !locked && weather && Number.isFinite(weather.temperature)
-      ? ` · ${Math.round(weather.temperature)}°C`
-      : '';
+  const heroTagline = getThemeHeroTagline(effectiveTheme, locked ? null : weather?.temperature);
 
   return (
     <div className="weather-surface bg-[#FFFAF0] min-h-screen relative overflow-x-hidden">
@@ -49,10 +45,7 @@ export default function HomePageView({
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[12px] font-bold mb-3 sm:mb-4 shadow-2xs ${PILL_STYLES[effectiveTheme]}`}
                 >
                   <span aria-hidden="true">{meta.icon}</span>
-                  <span>
-                    {meta.heroBadge}
-                    {tempLabel}
-                  </span>
+                  <span>{heroTagline}</span>
                 </div>
               )}
 
