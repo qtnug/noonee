@@ -165,7 +165,7 @@ html, body {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-/* 1. RAIN — Stormy ocean navy text, cobalt accents & misty blue surfaces */
+/* 1. RAIN — Misty blue surfaces with black text */
 html[data-weather-theme="rain"] {
   --wt-page-bg: #e3eef8;
   --wt-band-bg: linear-gradient(160deg, #cfe0f2 0%, #e3eef8 60%, #edf4fb 100%);
@@ -175,17 +175,12 @@ html[data-weather-theme="rain"] {
   --wt-surface-alt: #e6f0fa;
   --wt-input-bg: #ffffff;
   --wt-border: #b8cfe6;
-  --wt-heading: #0c2545;
-  --wt-body: #35557a;
-  --wt-accent: #1d4ed8;
-  --wt-accent-btn: #1d4ed8;
-  --wt-accent-btn-hover: #1e40af;
-  --wt-accent-soft: #dbeafe;
-  --wt-accent-border: #93c5fd;
+  --wt-heading: #111827;
+  --wt-body: #1f2937;
   --wt-marquee-bg: linear-gradient(90deg, #172e4d 0%, #1d4ed8 50%, #172e4d 100%);
 }
 
-/* 2. HOT (>35°C) — Espresso-amber text, sun-orange accents & warm ivory surfaces */
+/* 2. HOT (>35°C) — Warm sunlit surfaces with black text */
 html[data-weather-theme="hot"] {
   --wt-page-bg: #fff2d6;
   --wt-band-bg: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.28), transparent 44%),
@@ -196,17 +191,12 @@ html[data-weather-theme="hot"] {
   --wt-surface-alt: #fef0d5;
   --wt-input-bg: #ffffff;
   --wt-border: #fdba74;
-  --wt-heading: #451a03;
-  --wt-body: #7c3a12;
-  --wt-accent: #c2410c;
-  --wt-accent-btn: #ea580c;
-  --wt-accent-btn-hover: #c2410c;
-  --wt-accent-soft: #ffedd5;
-  --wt-accent-border: #fdba74;
+  --wt-heading: #111827;
+  --wt-body: #1f2937;
   --wt-marquee-bg: linear-gradient(90deg, #7c2d12 0%, #ea580c 50%, #7c2d12 100%);
 }
 
-/* 3. COLD (<18°C) — Arctic fjord text, glacier-cyan accents & frost surfaces */
+/* 3. COLD (<18°C) — Frost-ice surfaces with black text */
 html[data-weather-theme="cold"] {
   --wt-page-bg: #e4f2ff;
   --wt-band-bg: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.28), transparent 44%),
@@ -217,17 +207,12 @@ html[data-weather-theme="cold"] {
   --wt-surface-alt: #e5f2ff;
   --wt-input-bg: #ffffff;
   --wt-border: #93c5fd;
-  --wt-heading: #082f49;
-  --wt-body: #1e567c;
-  --wt-accent: #0369a1;
-  --wt-accent-btn: #0284c7;
-  --wt-accent-btn-hover: #0369a1;
-  --wt-accent-soft: #e0f2fe;
-  --wt-accent-border: #7dd3fc;
+  --wt-heading: #111827;
+  --wt-body: #1f2937;
   --wt-marquee-bg: linear-gradient(90deg, #0c4a6e 0%, #0284c7 50%, #0c4a6e 100%);
 }
 
-/* 4. NIGHT (20:00 - 22:30) — Starlight white/silver text, rose-coral accents & dark slate popups */
+/* 4. NIGHT (20:00 - 22:30) — Dark slate surfaces & popups with white text */
 html[data-weather-theme="night"] {
   --wt-page-bg: #0b1220;
   --wt-band-bg: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.22), transparent 40%),
@@ -239,13 +224,8 @@ html[data-weather-theme="night"] {
   --wt-surface-alt: #0e1729;
   --wt-input-bg: #0b1220;
   --wt-border: #24324a;
-  --wt-heading: #f8fafc;
-  --wt-body: #cbd5e1;
-  --wt-accent: #fb7185;
-  --wt-accent-btn: #e11d48;
-  --wt-accent-btn-hover: #be123c;
-  --wt-accent-soft: rgba(225, 29, 72, 0.16);
-  --wt-accent-border: rgba(251, 113, 133, 0.4);
+  --wt-heading: #ffffff;
+  --wt-body: #e5e7eb;
   --wt-marquee-bg: linear-gradient(90deg, #0f172a 0%, #312e81 50%, #0f172a 100%);
 }
 
@@ -276,8 +256,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) header {
   color: var(--wt-heading) !important;
 }
 
-html[data-weather-theme]:not([data-weather-theme="default"]) .weather-marquee,
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="from-[#A30029]"] {
+html[data-weather-theme]:not([data-weather-theme="default"]) .weather-marquee {
   background: var(--wt-marquee-bg) !important;
   border-color: var(--wt-border) !important;
 }
@@ -312,13 +291,17 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="z-50"
   border-color: var(--wt-border) !important;
 }
 
-html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="from-white"],
-html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="from-red-50"] {
-  background: linear-gradient(135deg, var(--wt-surface-bg) 0%, var(--wt-surface-alt) 100%) !important;
-  border-color: var(--wt-accent-border) !important;
+html[data-weather-theme="night"] main [class*="from-white"],
+html[data-weather-theme="night"] main [class*="from-red-50"],
+html[data-weather-theme="night"] body [class*="bg-[#fff1f2]"],
+html[data-weather-theme="night"] body [class*="bg-[#fdf2f2]"],
+html[data-weather-theme="night"] body .bg-red-50,
+html[data-weather-theme="night"] body .bg-rose-50 {
+  background: #1a2438 !important;
+  border-color: #2c3d59 !important;
 }
 
-/* Typography — Primary Headings & Strong Text (pages + all popups/modals/drawers) */
+/* Typography — Neutral text strictly switches between black (light themes) and white (night theme) */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-heading,
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#0f172a]"],
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#181d26]"],
@@ -330,7 +313,6 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body .text-gray-800
   color: var(--wt-heading) !important;
 }
 
-/* Typography — Body, Secondary & Muted Text (pages + all popups/modals/drawers) */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-muted,
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#41454d]"],
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#475569]"],
@@ -345,38 +327,6 @@ html[data-weather-theme]:not([data-weather-theme="default"]) footer p,
 html[data-weather-theme]:not([data-weather-theme="default"]) footer a,
 html[data-weather-theme]:not([data-weather-theme="default"]) footer li {
   color: var(--wt-body) !important;
-}
-
-/* Theme Accent Text, Prices, Links & Active Icons */
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#A30029]"] {
-  color: var(--wt-accent) !important;
-}
-
-/* Primary CTA Buttons & Badges (preserving crisp white label text) */
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#A30029]"] {
-  background-color: var(--wt-accent-btn) !important;
-  border-color: var(--wt-accent-btn) !important;
-  color: #ffffff !important;
-}
-
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#A30029]"]:hover {
-  background-color: var(--wt-accent-btn-hover) !important;
-}
-
-/* Soft Accent Chips, Topping Badges & Highlighted Rows */
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#fff1f2]"],
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#fdf2f2]"],
-html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-red-50,
-html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-rose-50 {
-  background-color: var(--wt-accent-soft) !important;
-}
-
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#fecdd3]"],
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#fda4af]"],
-html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#A30029]"],
-html[data-weather-theme]:not([data-weather-theme="default"]) body .border-red-200,
-html[data-weather-theme]:not([data-weather-theme="default"]) body .border-rose-200 {
-  border-color: var(--wt-accent-border) !important;
 }
 
 /* Borders & Dividers across pages and popups */
@@ -408,5 +358,4 @@ html[data-weather-theme]:not([data-weather-theme="default"]) .weather-secondary-
 
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-secondary-btn:hover {
   background-color: var(--wt-surface-alt) !important;
-  color: var(--wt-accent) !important;
 }
