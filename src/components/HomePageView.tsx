@@ -9,13 +9,6 @@ import HeroFoodCollage from '@/components/HeroFoodCollage';
 import ScrollReveal from '@/components/ScrollReveal';
 import HomeFeaturedContent from '@/components/HomeFeaturedContent';
 
-const PILL_STYLES: Record<LockedThemeId, string> = {
-  rain: 'bg-sky-100/90 text-sky-900 border-sky-300',
-  hot: 'bg-amber-100/90 text-amber-950 border-amber-300',
-  night: 'bg-indigo-950/80 text-indigo-100 border-indigo-700/80',
-  cold: 'bg-cyan-100/90 text-sky-950 border-sky-300',
-};
-
 export default function HomePageView({
   allProducts,
   forcedTheme,
@@ -41,12 +34,10 @@ export default function HomePageView({
           <ScrollReveal animation="fade-up" duration={700}>
             <div className="max-w-xl lg:max-w-3xl xl:max-w-4xl">
               {effectiveTheme !== 'default' && (
-                <div
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[12px] font-bold mb-3 sm:mb-4 shadow-2xs ${PILL_STYLES[effectiveTheme]}`}
-                >
-                  <span aria-hidden="true">{meta.icon}</span>
+                <p className="weather-muted text-sm sm:text-[15px] font-semibold text-[#475569] mb-2 sm:mb-3">
+                  <span aria-hidden="true" className="mr-1.5">{meta.icon}</span>
                   <span>{heroTagline}</span>
-                </div>
+                </p>
               )}
 
               <h1 className="weather-heading font-sans text-3xl sm:text-4xl md:text-5xl lg:text-[44px] xl:text-[52px] 2xl:text-[60px] font-extrabold tracking-tight text-[#0f172a] leading-[1.18] sm:leading-[1.12]">
