@@ -15,8 +15,9 @@ export interface WeatherSnapshot {
 
 export const HOT_TEMP_THRESHOLD_C = 35;
 export const COLD_TEMP_THRESHOLD_C = 18;
+export const HEAVY_RAIN_THRESHOLD_MM = 7.5;
 export const NIGHT_START_MINUTES = 20 * 60; // 20:00
-export const NIGHT_END_MINUTES = 22 * 60 + 30; // 22:30
+export const NIGHT_END_MINUTES = 7 * 60; // 07:00
 
 const LOCKED_THEME_ROUTES: Record<string, LockedThemeId> = {
   '/cold': 'cold',
@@ -25,8 +26,8 @@ const LOCKED_THEME_ROUTES: Record<string, LockedThemeId> = {
   '/rain': 'rain',
 };
 
-// Open-Meteo WMO codes for drizzle, rain, rain showers, and thunderstorm
-const RAIN_WMO_CODES = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]);
+// Open-Meteo WMO codes for heavy rain, violent showers, and thunderstorm
+const RAIN_WMO_CODES = new Set([65, 67, 82, 95, 96, 99]);
 
 export interface ThemeMeta {
   id: WeatherThemeId;
@@ -120,31 +121,31 @@ export function isRainWeatherCode(code: number): boolean {
 
 export function isNightWindow(now: Date): boolean {
   const minutes = now.getHours() * 60 + now.getMinutes();
-  return minutes >= NIGHT_START_MINUTES && minutes <= NIGHT_END_MINUTES;
+  return minutes >= NIGHT_START_MINUTES || minutes < NIGHT_END_MINUTES;
 }
 
 export function resolveWeatherTheme(
   weather: Partial<WeatherSnapshot> | null | undefined,
   now: Date = new Date()
 ): WeatherThemeId {
-  if (weather) {
-    const code = typeof weather.weatherCode === 'number' ? weather.weatherCode : -1;
-    const rain = typeof weather.rain === 'number' ? weather.rain : 0;
-    const precipitation = typeof weather.precipitation === 'number' ? weather.precipitation : 0;
-    if (isRainWeatherCode(code) || rain > 0 || precipitation > 0) {
-      return 'rain';
-    }
-    if (typeof weather.temperature === 'number' && weather.temperature > HOT_TEMP_THRESHOLD_C) {
-      return 'hot';
-    }
-  }
-
+  // Night (20:00–07:00) always takes top priority
   if (isNightWindow(now)) {
     return 'night';
   }
 
-  if (weather && typeof weather.temperature === 'number' && weather.temperature < COLD_TEMP_THRESHOLD_C) {
-    return 'cold';
+  if (weather) {
+    if (typeof weather.temperature === 'number' && weather.temperature > HOT_TEMP_THRESHOLD_C) {
+      return 'hot';
+    }
+    if (typeof weather.temperature === 'number' && weather.temperature < COLD_TEMP_THRESHOLD_C) {
+      return 'cold';
+    }
+    const code = typeof weather.weatherCode === 'number' ? weather.weatherCode : -1;
+    const rain = typeof weather.rain === 'number' ? weather.rain : 0;
+    const precipitation = typeof weather.precipitation === 'number' ? weather.precipitation : 0;
+    if (isRainWeatherCode(code) && Math.max(rain, precipitation) >= HEAVY_RAIN_THRESHOLD_MM) {
+      return 'rain';
+    }
   }
 
   return 'default';
