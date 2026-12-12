@@ -301,6 +301,18 @@ html[data-weather-theme="night"] body .bg-rose-50 {
   border-color: #2c3d59 !important;
 }
 
+html[data-weather-theme="night"] body .bg-amber-50,
+html[data-weather-theme="night"] body .bg-yellow-50 {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+  border-color: rgba(251, 191, 36, 0.35) !important;
+}
+
+html[data-weather-theme="night"] body .text-amber-900,
+html[data-weather-theme="night"] body .text-amber-800,
+html[data-weather-theme="night"] body .text-amber-700 {
+  color: #fde68a !important;
+}
+
 /* Typography — Neutral text strictly switches between black (light themes) and white (night theme) */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-heading,
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#0f172a]"],
