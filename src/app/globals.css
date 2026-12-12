@@ -291,11 +291,12 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="z-50"
   border-color: var(--wt-border) !important;
 }
 
-html[data-weather-theme="night"] main [class*="from-white"],
-html[data-weather-theme="night"] main [class*="from-red-50"],
+html[data-weather-theme="night"] body [class*="from-white"],
+html[data-weather-theme="night"] body [class*="from-red-50"],
 html[data-weather-theme="night"] body [class*="bg-[#fff1f2]"],
 html[data-weather-theme="night"] body [class*="bg-[#fdf2f2]"],
 html[data-weather-theme="night"] body .bg-red-50,
+html[data-weather-theme="night"] body .bg-red-50\/70,
 html[data-weather-theme="night"] body .bg-rose-50 {
   background: #1a2438 !important;
   border-color: #2c3d59 !important;
