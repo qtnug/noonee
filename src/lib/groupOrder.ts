@@ -1,8 +1,18 @@
+/**
+ * Nghiệp vụ Đặt đơn nhóm (Group Order) cho dự án NooNee Food.
+ * Bao gồm kiểm tra số lượng món của thành viên, tính mức giảm giá theo số người tham gia,
+ * sinh mã phòng nhóm ngẫu nhiên và tổng hợp thống kê giỏ hàng chung.
+ */
 import type { GroupOrder } from '@/types';
 
+// Số lượng thành viên tối thiểu và tối đa trong một phòng đặt đơn nhóm
 export const MIN_GROUP_MEMBERS = 2;
 export const MAX_GROUP_MEMBERS = 10;
 
+/**
+ * Kiểm tra và chuẩn hóa số lượng món khi thành viên thêm, xóa hoặc cập nhật món trong đơn nhóm.
+ * Giới hạn tối đa 99 phần mỗi lượt để tránh nhập sai hoặc spam giỏ nhóm.
+ */
 export function parseGroupItemQuantity(
   action: 'add' | 'remove' | 'update_qty',
   rawQuantity: unknown
@@ -35,12 +45,12 @@ export function parseGroupItemQuantity(
 }
 
 /**
- * Calculate group discount according to requirements:
- * - 3 people: 2%
- * - 5 people: 5%
- * - 10 people: 10%
+ * Tính phần trăm giảm giá đặt nhóm theo quy định:
+ * - Từ 3 người: giảm 2%
+ * - Từ 5 người: giảm 5%
+ * - Từ 10 người: giảm 10% (mức tối đa)
  *
- * Applicable based on number of members in group (or members who selected items)
+ * Áp dụng dựa trên số lượng thành viên trong nhóm (hoặc số thành viên đã chọn món).
  */
 export function calculateGroupDiscount(memberCount: number): {
   percentage: number;
@@ -82,7 +92,7 @@ export function calculateGroupDiscount(memberCount: number): {
     };
   }
 
-  // Under 3 people
+  // Trường hợp dưới 3 người tham gia: chưa được giảm giá, gợi ý mốc tiếp theo
   return {
     percentage: 0,
     tierLabel: memberCount < 2 ? 'Cần tối thiểu 2 người' : 'Thêm 1 người để giảm 2%',
@@ -95,11 +105,13 @@ export function calculateGroupDiscount(memberCount: number): {
 }
 
 /**
- * Generate a friendly non-guessable group code, e.g. NN-A83K9P2M
+ * Sinh mã phòng đặt nhóm thân thiện và khó đoán, ví dụ: `NN-A83K9P2M`
+ * (loại bỏ các ký tự dễ gây nhầm lẫn như 0, O, 1, I).
  */
 export function generateGroupCode(): string {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   let code = 'NN-';
+  // Ưu tiên Web Crypto API để sinh byte ngẫu nhiên an toàn
   if (typeof globalThis.crypto?.getRandomValues === 'function') {
     const bytes = new Uint8Array(8);
     globalThis.crypto.getRandomValues(bytes);
@@ -108,6 +120,7 @@ export function generateGroupCode(): string {
     }
     return code;
   }
+  // Fallback Math.random nếu môi trường không hỗ trợ crypto
   for (let i = 0; i < 8; i++) {
     code += chars.charAt(Math.floor(Math.random() * chars.length));
   }
@@ -115,13 +128,13 @@ export function generateGroupCode(): string {
 }
 
 /**
- * Enrich group order with computed stats (subtotal, discount, totals)
+ * Tính toán và bổ sung các số liệu thống kê cho đơn nhóm (tạm tính, mức giảm, tổng tiền cuối).
  */
 export function computeGroupOrderStats(group: GroupOrder): GroupOrder {
   const members = group.members || [];
   const totalMembers = members.length;
   
-  // Members who have chosen at least 1 item
+  // Lọc danh sách thành viên đã chọn ít nhất 1 món
   const membersWithItems = members.filter((m) => m.items && m.items.length > 0);
   const membersWithItemsCount = membersWithItems.length;
 
@@ -135,8 +148,7 @@ export function computeGroupOrderStats(group: GroupOrder): GroupOrder {
     }
   }
 
-  // Base discount tier on number of participating members
-  // If there are members with items, count those; otherwise fallback to joined members
+  // Xác định mốc giảm giá theo số thành viên tham gia (lấy giá trị lớn hơn giữa số người đã chọn món và tổng số người đã vào phòng)
   const countForDiscount = Math.max(membersWithItemsCount, totalMembers);
   const discountInfo = calculateGroupDiscount(countForDiscount);
   const discountPercentage = discountInfo.percentage;

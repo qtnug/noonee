@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Quản lý Thực đơn & Món ăn thuộc khu vực quản trị NooNee Food.
+ * Hỗ trợ xem, tìm kiếm, lọc/sắp xếp, phân trang danh sách món ăn; thêm/sửa/xóa món;
+ * quản lý topping, tải ảnh lên Cloudinary, gợi ý mô tả bằng AI, bật/tắt trạng thái phục vụ,
+ * và xuất/nhập dữ liệu thực đơn hàng loạt qua file Excel (.xlsx / .csv).
+ */
+
 import React, { useEffect, useRef, useState } from 'react';
 import { exportSheetsToXlsx, parseSpreadsheetFile } from '@/lib/excelClient';
 import {
@@ -25,6 +32,9 @@ import { useAuth } from '@/context/AuthContext';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 import { useToast } from '@/context/ToastContext';
 
+/**
+ * Component trang quản trị Thực đơn & Món ăn.
+ */
 export default function AdminProductsPage() {
   const { isAdmin } = useAuth();
   const toast = useToast();
@@ -33,24 +43,24 @@ export default function AdminProductsPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Filter & Sorting State
+  // Trạng thái bộ lọc chi nhánh, danh mục, trạng thái bán và thứ tự sắp xếp
   const { adminBranch } = useAdminBranch();
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<number | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'available' | 'out_of_stock' | 'featured'>('all');
   const [sortOrder, setSortOrder] = useState<'default' | 'price_asc' | 'price_desc' | 'name_asc'>('default');
 
-  // Excel Import State
+  // Trạng thái modal nhập dữ liệu thực đơn từ file Excel / CSV
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [parsedImportData, setParsedImportData] = useState<any[]>([]);
   const [isImporting, setIsImporting] = useState(false);
   const [importFileName, setImportFileName] = useState('');
   const [importStatusMessage, setImportStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Modal State
+  // Trạng thái đóng/mở modal và món ăn đang được chỉnh sửa (null nếu là thêm mới)
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
-  // Form Fields
+  // Các trường dữ liệu trong biểu mẫu thêm/sửa món ăn
   const [formName, setFormName] = useState('');
   const [formCategoryId, setFormCategoryId] = useState<number>(1);
   const [formBranchId, setFormBranchId] = useState<number | null>(null);
@@ -65,9 +75,13 @@ export default function AdminProductsPage() {
   const [newTopPrice, setNewTopPrice] = useState<number>(10000);
   const [isSaving, setIsSaving] = useState(false);
   const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
+  // Tham chiếu AbortController dùng để hủy yêu cầu gọi AI nếu người dùng đóng modal hoặc gửi lại
   const descAbortRef = useRef<AbortController | null>(null);
   const [formError, setFormError] = useState('');
 
+  /**
+   * Gọi API AI gợi ý mô tả hấp dẫn dựa trên tên món ăn hiện tại.
+   */
   const handleSuggestDescription = async () => {
     const trimmedName = formName.trim();
     if (!trimmedName || isGeneratingDesc) return;
@@ -99,6 +113,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Thêm một tùy chọn topping mới vào danh sách topping của món ăn trong form.
+   */
   const handleAddCustomTopping = () => {
     if (!newTopName.trim()) return;
     const newId = 'top_' + Date.now();
@@ -110,15 +127,21 @@ export default function AdminProductsPage() {
     setNewTopPrice(10000);
   };
 
+  /**
+   * Xóa một topping khỏi danh sách topping của món ăn theo ID.
+   */
   const handleRemoveTopping = (id: string | number) => {
     setFormToppings((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Image Upload State
+  // Trạng thái tải ảnh món ăn lên Cloudinary
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploadSuccess, setUploadSuccess] = useState('');
 
+  /**
+   * Tải tệp ảnh từ máy người dùng lên `/api/upload` (Cloudinary) và tự điền URL ảnh nhận được vào form.
+   */
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -152,6 +175,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Tải đồng thời danh sách sản phẩm và danh mục từ backend.
+   */
   const fetchData = async () => {
     try {
       const [prodRes, catRes] = await Promise.all([
@@ -170,10 +196,14 @@ export default function AdminProductsPage() {
     }
   };
 
+  // Khởi tạo dữ liệu thực đơn khi trang được gắn (mount)
   useEffect(() => {
     fetchData();
   }, []);
 
+  /**
+   * Đóng modal thêm/sửa món ăn và hủy yêu cầu AI gợi ý mô tả nếu đang chạy dở.
+   */
   const closeProductModal = () => {
     descAbortRef.current?.abort();
     descAbortRef.current = null;
@@ -181,6 +211,9 @@ export default function AdminProductsPage() {
     setIsModalOpen(false);
   };
 
+  /**
+   * Mở modal ở chế độ thêm món ăn mới với các giá trị mặc định.
+   */
   const openAddModal = () => {
     descAbortRef.current?.abort();
     descAbortRef.current = null;
@@ -202,6 +235,9 @@ export default function AdminProductsPage() {
     setIsModalOpen(true);
   };
 
+  /**
+   * Mở modal ở chế độ chỉnh sửa và điền sẵn dữ liệu của món ăn được chọn.
+   */
   const openEditModal = (p: Product) => {
     descAbortRef.current?.abort();
     descAbortRef.current = null;
@@ -223,6 +259,9 @@ export default function AdminProductsPage() {
     setIsModalOpen(true);
   };
 
+  /**
+   * Gửi yêu cầu lưu thông tin món ăn (PUT nếu đang sửa, POST nếu thêm mới).
+   */
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -269,6 +308,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Xóa món ăn khỏi hệ thống sau khi xác nhận (chỉ dành cho Super Admin).
+   */
   const handleDelete = async (id: number) => {
     if (!confirm('Bạn có chắc chắn muốn xóa món ăn này không?')) return;
     try {
@@ -286,6 +328,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Bật/tắt nhanh trạng thái đang phục vụ hoặc tạm hết hàng của món ăn.
+   */
   const handleToggleAvailable = async (product: Product) => {
     try {
       const nextAvailable = !product.isAvailable;
@@ -307,6 +352,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Xuất danh sách món ăn đang hiển thị (theo bộ lọc hiện tại) ra file Excel (.xlsx).
+   */
   const handleExportExcel = async () => {
     try {
       const dataToExport = filtered.map((p) => {
@@ -342,6 +390,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Tạo và tải xuống file Excel mẫu với các cột chuẩn để quản trị viên nhập món hàng loạt.
+   */
   const handleDownloadTemplate = async () => {
     const templateData = [
       {
@@ -388,6 +439,9 @@ export default function AdminProductsPage() {
     );
   };
 
+  /**
+   * Đọc và phân tích nội dung file Excel/CSV khi người dùng chọn file để xem trước dữ liệu.
+   */
   const handleFileImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -412,6 +466,9 @@ export default function AdminProductsPage() {
     }
   };
 
+  /**
+   * Gửi danh sách món đã phân tích từ file Excel lên API `/api/admin/products/import` để lưu vào DB.
+   */
   const handleConfirmImport = async () => {
     if (parsedImportData.length === 0) return;
     setIsImporting(true);
@@ -446,9 +503,11 @@ export default function AdminProductsPage() {
     }
   };
 
+  // Trạng thái phân trang danh sách sản phẩm (10 món mỗi trang)
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
+  // Lọc danh sách món theo từ khóa, danh mục, chi nhánh, trạng thái và sắp xếp theo lựa chọn
   const filtered = products
     .filter((p) => {
       if (searchQuery.trim()) {
@@ -460,6 +519,7 @@ export default function AdminProductsPage() {
       if (selectedCategoryFilter !== 'all' && p.categoryId !== selectedCategoryFilter) {
         return false;
       }
+      // Khi lọc theo 1 cơ sở cụ thể, loại bỏ các món chỉ bán ở cơ sở còn lại
       if (adminBranch === '1' && p.branchId === 2) return false;
       if (adminBranch === '2' && p.branchId === 1) return false;
       if (statusFilter === 'available' && !p.isAvailable) return false;
@@ -474,12 +534,13 @@ export default function AdminProductsPage() {
       return 0;
     });
 
+  // Tính tổng số trang và cắt mảng sản phẩm cho trang hiện tại
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paginated = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Header */}
+      {/* Tiêu đề trang và các nút thao tác (Xuất Excel, Nhập Excel, Thêm món mới) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Thực đơn & Món ăn</h1>
@@ -489,7 +550,7 @@ export default function AdminProductsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          {/* Export Excel Button */}
+          {/* Nút xuất danh sách món ra file Excel */}
           <button
             type="button"
             onClick={handleExportExcel}
@@ -500,7 +561,7 @@ export default function AdminProductsPage() {
             <span>Xuất Excel</span>
           </button>
 
-          {/* Import Excel Button (Super Admin only) */}
+          {/* Nút nhập món hàng loạt từ Excel (chỉ hiển thị với Super Admin) */}
           {isAdmin && (
             <button
               type="button"
@@ -518,7 +579,7 @@ export default function AdminProductsPage() {
             </button>
           )}
 
-          {/* Add Product Button */}
+          {/* Nút mở modal thêm món ăn mới */}
           <button
             onClick={openAddModal}
             className="h-9 sm:h-10 px-3.5 sm:px-4 bg-[#A30029] hover:bg-[#850021] active:bg-[#a60b20] text-white font-medium text-[12px] sm:text-[13px] rounded-[6px] flex items-center gap-1.5 transition shadow-xs cursor-pointer"
@@ -529,10 +590,10 @@ export default function AdminProductsPage() {
         </div>
       </div>
 
-      {/* Advanced Search & Filter Bar */}
+      {/* Thanh tìm kiếm và bộ lọc nâng cao */}
       <div className="bg-white p-3.5 sm:p-4 rounded-[10px] border border-[#dddddd] space-y-3 shadow-2xs">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
-          {/* Search Input */}
+          {/* Ô nhập từ khóa tìm kiếm theo tên hoặc mô tả */}
           <div className="lg:col-span-2 relative">
             <Search className="w-4 h-4 text-[#9297a0] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -560,7 +621,7 @@ export default function AdminProductsPage() {
             )}
           </div>
 
-          {/* Category Filter */}
+          {/* Bộ lọc theo danh mục món ăn */}
           <div>
             <select
               value={selectedCategoryFilter}
@@ -579,7 +640,7 @@ export default function AdminProductsPage() {
             </select>
           </div>
 
-          {/* Status Filter */}
+          {/* Bộ lọc theo trạng thái phục vụ / nổi bật */}
           <div>
             <select
               value={statusFilter}
@@ -596,7 +657,7 @@ export default function AdminProductsPage() {
             </select>
           </div>
 
-          {/* Sort Filter */}
+          {/* Bộ chọn thứ tự sắp xếp danh sách món */}
           <div>
             <select
               value={sortOrder}
@@ -614,7 +675,7 @@ export default function AdminProductsPage() {
           </div>
         </div>
 
-        {/* Filter status summary & Reset button */}
+        {/* Tóm tắt số lượng kết quả lọc và nút đặt lại bộ lọc */}
         {(searchQuery || selectedCategoryFilter !== 'all' || statusFilter !== 'all' || sortOrder !== 'default') && (
           <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-[12px] text-gray-500">
             <span>
@@ -638,7 +699,7 @@ export default function AdminProductsPage() {
         )}
       </div>
 
-      {/* Products Table */}
+      {/* Bảng danh sách món ăn và điều khiển phân trang */}
       <div className="bg-white rounded-[10px] border border-[#dddddd] overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-[13px] text-[#41454d] flex items-center justify-center gap-2">
@@ -760,7 +821,7 @@ export default function AdminProductsPage() {
               </tbody>
             </table>
 
-            {/* Pagination Controls (STT 16) */}
+            {/* Điều khiển phân trang danh sách món ăn */}
             {filtered.length > 0 && (
               <div className="px-6 py-4 border-t border-[#dddddd] bg-[#f8fafc] flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-[#41454d]">
                 <div>
@@ -808,7 +869,7 @@ export default function AdminProductsPage() {
         )}
       </div>
 
-      {/* Modal Add / Edit Product */}
+      {/* Modal thêm mới hoặc chỉnh sửa món ăn */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[#181d26]/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-[12px] max-w-lg w-full p-4 sm:p-8 max-h-[92vh] overflow-y-auto shadow-xl border border-[#dddddd] space-y-4">
@@ -887,7 +948,7 @@ export default function AdminProductsPage() {
                 </div>
               </div>
 
-              {/* Branch Assignment Field as Dropdown (Locked for Branch Manager) */}
+              {/* Chọn cơ sở phục vụ (chỉ hiển thị với Super Admin; Quản lý cơ sở bị khóa theo chi nhánh) */}
               {isAdmin && (
                 <div className="space-y-1">
                   <label className="font-medium text-[#181d26]">Cơ sở phục vụ</label>
@@ -903,14 +964,14 @@ export default function AdminProductsPage() {
                 </div>
               )}
 
-              {/* Image Upload & URL input */}
+              {/* Khu vực tải ảnh lên Cloudinary hoặc nhập trực tiếp URL ảnh */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="font-medium text-[#181d26]">Hình ảnh món ăn *</label>
                   <span className="text-[11px] text-[#9297a0]">Tải ảnh lên Cloudinary hoặc dán URL</span>
                 </div>
 
-                {/* Upload Button Box */}
+                {/* Nút chọn file tải ảnh lên */}
                 <div className="flex flex-wrap gap-2.5 items-center">
                   <label className="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 bg-[#f8fafc] hover:bg-[#fff1f2] border border-[#dddddd] hover:border-[#A30029] text-[#181d26] rounded-[6px] text-[12px] font-medium transition shadow-xs">
                     {isUploading ? (
@@ -948,7 +1009,7 @@ export default function AdminProductsPage() {
                   )}
                 </div>
 
-                {/* Direct Image URL input & Preview */}
+                {/* Ô nhập trực tiếp URL ảnh kèm khung xem trước */}
                 <div className="flex gap-2.5 items-center">
                   <input
                     type="url"
@@ -1006,7 +1067,7 @@ export default function AdminProductsPage() {
                 />
               </div>
 
-              {/* Toppings Management */}
+              {/* Quản lý danh sách tùy chọn Topping / Món ăn kèm */}
               <div className="space-y-2.5 pt-2 border-t border-[#dddddd]">
                 <div className="flex items-center justify-between">
                   <label className="font-medium text-[#181d26]">
@@ -1017,7 +1078,7 @@ export default function AdminProductsPage() {
                   </span>
                 </div>
 
-                {/* Toppings Chips List */}
+                {/* Danh sách các thẻ topping đã thêm */}
                 {formToppings.length > 0 && (
                   <div className="flex flex-wrap gap-2 p-3 bg-[#f8fafc] rounded-[6px] border border-[#dddddd]">
                     {formToppings.map((top) => (
@@ -1042,7 +1103,7 @@ export default function AdminProductsPage() {
                   </div>
                 )}
 
-                {/* Add Topping Input Row */}
+                {/* Hàng nhập tên và giá topping mới */}
                 <div className="flex gap-2 items-center">
                   <input
                     type="text"
@@ -1111,7 +1172,7 @@ export default function AdminProductsPage() {
       {isImportModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[#181d26]/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-[12px] max-w-2xl w-full p-5 sm:p-7 max-h-[92vh] overflow-y-auto shadow-2xl border border-[#dddddd] space-y-4">
-            {/* Header */}
+            {/* Tiêu đề modal nhập file */}
             <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
@@ -1131,7 +1192,7 @@ export default function AdminProductsPage() {
               </button>
             </div>
 
-            {/* Instruction & Download Template */}
+            {/* Hướng dẫn định dạng và nút tải file Excel mẫu */}
             <div className="bg-emerald-50/60 border border-emerald-200 p-3.5 rounded-[8px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[13px]">
               <div>
                 <p className="font-semibold text-emerald-900">Mẹo nhập dữ liệu chuẩn:</p>
@@ -1149,7 +1210,7 @@ export default function AdminProductsPage() {
               </button>
             </div>
 
-            {/* Upload Box */}
+            {/* Khu vực kéo thả hoặc chọn file Excel / CSV */}
             <div className="border-2 border-dashed border-gray-300 hover:border-[#A30029] rounded-[10px] p-6 text-center transition bg-gray-50/50 relative">
               <input
                 type="file"
@@ -1172,7 +1233,7 @@ export default function AdminProductsPage() {
               </div>
             </div>
 
-            {/* Status Message */}
+            {/* Thông báo trạng thái kết quả đọc hoặc nhập file */}
             {importStatusMessage && (
               <div
                 className={`p-3 rounded-[6px] text-[13px] flex items-center gap-2 ${
@@ -1190,7 +1251,7 @@ export default function AdminProductsPage() {
               </div>
             )}
 
-            {/* Preview Table */}
+            {/* Bảng xem trước dữ liệu từ file Excel trước khi xác nhận nhập */}
             {parsedImportData.length > 0 && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[13px]">
@@ -1234,7 +1295,7 @@ export default function AdminProductsPage() {
               </div>
             )}
 
-            {/* Actions */}
+            {/* Các nút hủy và xác nhận nhập dữ liệu */}
             <div className="pt-3 border-t border-[#dddddd] flex justify-end gap-2.5">
               <button
                 type="button"

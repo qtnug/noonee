@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Phòng Đặt Đơn Nhóm (/group/[code]) của NooNee Food.
+ * Cho phép trưởng nhóm và các thành viên cùng tham gia một phòng đặt món theo thời gian thực (polling),
+ * chia sẻ mã phòng / link / mã QR, chọn món kèm topping và ghi chú vào phần của từng người,
+ * theo dõi mức ưu đãi theo số lượng thành viên, khóa phòng và chuyển sang thanh toán đơn nhóm.
+ */
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -35,6 +42,11 @@ import { calculateGroupDiscount, MIN_GROUP_MEMBERS } from '@/lib/groupOrder';
 import { formatToppingsText, isProductAvailableAtBranch } from '@/lib/cartUtils';
 import { getBranchById } from '@/lib/branches';
 
+/**
+ * Component chính của trang phòng đặt đơn nhóm theo mã phòng `[code]`.
+ * Quản lý trạng thái phòng, đồng bộ dữ liệu định kỳ, thao tác thành viên (tham gia, thêm/sửa/xóa món)
+ * và quyền điều hành của trưởng nhóm (mời thành viên ra, khóa/mở khóa phòng, thanh toán).
+ */
 export default function GroupOrderRoomPage({
   params,
 }: {
@@ -42,12 +54,14 @@ export default function GroupOrderRoomPage({
 }) {
   const router = useRouter();
   const routeParams = useParams();
+  // Ưu tiên lấy mã phòng từ useParams ở client, fallback sang props params và chuẩn hóa chữ hoa
   const rawCode = (routeParams?.code as string) || params?.code || '';
   const code = rawCode.toUpperCase();
   const { user, getAuthHeader } = useAuth();
   const { currentBranch } = useBranch();
   const toast = useToast();
 
+  // Trạng thái dữ liệu phòng nhóm, tải trang và cảnh báo kết nối khi polling
   const [group, setGroup] = useState<GroupOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState('');
@@ -56,18 +70,19 @@ export default function GroupOrderRoomPage({
   const [myMemberId, setMyMemberId] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  // Đánh dấu đã tải thành công ít nhất 1 lần để lỗi polling tạm thời không che mất màn hình phòng
   const groupLoadedRef = useRef(false);
 
-  // QR Modal
+  // Trạng thái modal hiển thị mã QR tham gia phòng
   const [showQrModal, setShowQrModal] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
-  // Join Modal (if member not joined yet)
+  // Trạng thái modal tham gia nhóm (hiển thị khi người xem chưa có trong danh sách thành viên)
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [joinModalDismissed, setJoinModalDismissed] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
 
-  // Food Picker Modal
+  // Trạng thái modal chọn món ăn, topping, số lượng và ghi chú
   const [showFoodPicker, setShowFoodPicker] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [productSearch, setProductSearch] = useState('');
@@ -77,12 +92,16 @@ export default function GroupOrderRoomPage({
   const [itemNote, setItemNote] = useState('');
   const [isAddingItem, setIsAddingItem] = useState(false);
 
-  // Leader Action Loading
+  // Trạng thái loading cho các thao tác khóa/mở khóa phòng của trưởng nhóm
   const [isActionLoading, setIsActionLoading] = useState(false);
 
+  // Chi nhánh phục vụ của phòng nhóm (ưu tiên chi nhánh lưu trên đơn nhóm)
   const roomBranch = getBranchById(group?.branchId ?? currentBranch.id);
 
-  // Fetch Group Data
+  /**
+   * Tải dữ liệu phòng nhóm mới nhất từ `/api/group/[code]` (tắt cache).
+   * Phân biệt lỗi nghiêm trọng lúc khởi tạo (`fatalError`) với cảnh báo gián đoạn tạm thời khi polling (`pollWarning`).
+   */
   const fetchGroupData = useCallback(async (isInitial = false) => {
     if (!code) {
       setFatalError('Mã phòng nhóm không hợp lệ');
@@ -137,7 +156,7 @@ export default function GroupOrderRoomPage({
     }
   }, [code]);
 
-  // Load member ID from localStorage
+  // Khôi phục memberId đã lưu trong localStorage khi mã phòng thay đổi
   useEffect(() => {
     setJoinModalDismissed(false);
     groupLoadedRef.current = false;
@@ -151,11 +170,12 @@ export default function GroupOrderRoomPage({
     }
   }, [code]);
 
-  // Initial load and polling every 2.5s (stop polling when completed)
+  // Tải dữ liệu phòng lần đầu ngay khi vào trang
   useEffect(() => {
     fetchGroupData(true);
   }, [fetchGroupData]);
 
+  // Tự động đồng bộ dữ liệu phòng mỗi 2.5 giây; dừng polling khi đơn nhóm đã hoàn tất hoặc không tồn tại (404)
   useEffect(() => {
     if (group?.status === 'completed' || fatalStatus === 404) return;
     const interval = setInterval(() => {
@@ -164,16 +184,16 @@ export default function GroupOrderRoomPage({
     return () => clearInterval(interval);
   }, [fetchGroupData, group?.status, fatalStatus]);
 
-  // Check if current user is in group members
+  // Kiểm tra xem người dùng hiện tại đã nằm trong danh sách thành viên phòng nhóm hay chưa
   useEffect(() => {
     if (group && !loading) {
-      // Do not show join modal if group order is already completed
+      // Không bật modal tham gia nếu đơn nhóm đã hoàn tất thanh toán
       if (group.status === 'completed') {
         setShowJoinModal(false);
         return;
       }
 
-      // Check if user is logged in and already in group members by userId
+      // Nếu đã đăng nhập, đối chiếu userId hoặc quyền trưởng nhóm với danh sách thành viên để tự nhận diện
       if (user) {
         const myMem = group.members?.find(
           (m) => (m.userId && m.userId === user.id) || (m.isHost && group.hostUserId === user.id)
@@ -202,7 +222,7 @@ export default function GroupOrderRoomPage({
     }
   }, [group, loading, myMemberId, user, code, joinModalDismissed]);
 
-  // Fetch products for dish picker according to room's branch
+  // Tải danh sách món đang mở bán theo chi nhánh của phòng nhóm để hiển thị trong bộ chọn món
   useEffect(() => {
     fetch(`/api/products?branch=${roomBranch.id}`)
       .then((r) => r.json())
@@ -214,7 +234,7 @@ export default function GroupOrderRoomPage({
       .catch(() => {});
   }, [roomBranch.id]);
 
-  // Generate QR Code
+  // Tạo ảnh mã QR dạng Data URL trỏ tới đường dẫn phòng nhóm khi mở modal QR
   useEffect(() => {
     if (showQrModal && typeof window !== 'undefined') {
       const joinUrl = `${window.location.origin}/group/${code}`;
@@ -231,7 +251,7 @@ export default function GroupOrderRoomPage({
     }
   }, [showQrModal, code]);
 
-  // Copy code handler
+  /** Sao chép mã phòng nhóm vào clipboard và hiển thị trạng thái đã sao chép trong 2 giây. */
   const handleCopyCode = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(code).catch(() => {});
@@ -240,7 +260,7 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Copy link handler
+  /** Sao chép liên kết mời vào phòng nhóm vào clipboard. */
   const handleCopyLink = () => {
     if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.clipboard) {
       const link = `${window.location.origin}/group/${code}`;
@@ -250,7 +270,10 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Join Room Handler (Requires authenticated user)
+  /**
+   * Xử lý tham gia phòng nhóm (yêu cầu người dùng đã đăng nhập).
+   * Nếu chưa đăng nhập sẽ điều hướng sang `/login` kèm `returnUrl` về lại phòng nhóm.
+   */
   const handleJoin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!user) {
@@ -293,14 +316,16 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Check if current user is host
+  // Kiểm tra người dùng hiện tại có phải là trưởng nhóm của phòng hay không
   const isHost = Boolean(
     group &&
       group.members &&
       group.members.some((m) => m.id === myMemberId && m.isHost)
   );
 
-  // Add Item to my portion
+  /**
+   * Thêm món ăn đã chọn (kèm topping, số lượng và ghi chú) vào phần đặt của thành viên hiện tại.
+   */
   const handleAddItemToPortion = async () => {
     if (!selectedProduct || !myMemberId) return;
 
@@ -342,7 +367,10 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Update item qty or remove (supports host removing items for any member)
+  /**
+   * Cập nhật số lượng hoặc xóa một món khỏi phần của thành viên.
+   * Hỗ trợ truyền `targetMemberId` để trưởng nhóm có thể xóa món của thành viên khác.
+   */
   const handleUpdateItem = async (
     action: 'update_qty' | 'remove',
     itemId: string,
@@ -377,7 +405,9 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Remove member from group (Host action)
+  /**
+   * Mời/xóa một thành viên và toàn bộ món của họ khỏi nhóm (chỉ dành cho trưởng nhóm).
+   */
   const handleRemoveMember = async (memberIdToRemove: string, memberName: string) => {
     if (!confirm(`Bạn có chắc muốn xóa "${memberName}" và các món của thành viên này khỏi nhóm?`)) {
       return;
@@ -404,7 +434,9 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Lock or Unlock Group
+  /**
+   * Khóa phòng (chốt món trước khi thanh toán) hoặc mở khóa phòng để thành viên tiếp tục chọn món.
+   */
   const handleToggleLock = async (action: 'lock' | 'unlock') => {
     setIsActionLoading(true);
     try {
@@ -433,7 +465,10 @@ export default function GroupOrderRoomPage({
     }
   };
 
-  // Proceed to Checkout (Host only)
+  /**
+   * Kiểm tra điều kiện tối thiểu (số thành viên >= MIN_GROUP_MEMBERS và có ít nhất 1 món)
+   * rồi chuyển trưởng nhóm sang trang thanh toán `/checkout?groupCode=...`.
+   */
   const handleProceedToCheckout = () => {
     if (!group) return;
     if (group.members.length < MIN_GROUP_MEMBERS) {
@@ -445,10 +480,11 @@ export default function GroupOrderRoomPage({
       return;
     }
 
-    // Redirect to checkout with groupCode
+    // Chuyển hướng sang trang thanh toán kèm mã đơn nhóm
     router.push(`/checkout?groupCode=${group.code}`);
   };
 
+  // Trạng thái đang tải dữ liệu phòng nhóm lần đầu
   if (loading) {
     return (
       <div className="min-h-screen bg-[#fcfbf9] flex flex-col items-center justify-center space-y-4 px-4">
@@ -458,6 +494,7 @@ export default function GroupOrderRoomPage({
     );
   }
 
+  // Màn hình báo lỗi khi phòng nhóm không tồn tại hoặc máy chủ gián đoạn
   if (fatalError || !group) {
     return (
       <div className="min-h-screen bg-[#fcfbf9] flex flex-col items-center justify-center space-y-5 px-4 text-center">
@@ -491,12 +528,12 @@ export default function GroupOrderRoomPage({
     );
   }
 
-  // Calculate discount and next tier
+  // Tính mức giảm giá hiện tại và mốc ưu đãi tiếp theo dựa trên số lượng thành viên
   const discountInfo = calculateGroupDiscount(group.members?.length || 0);
 
   return (
     <div className="bg-[#fcfbf9] min-h-screen pb-24">
-      {/* Top Banner: Order Status Alerts */}
+      {/* Banner đầu trang: Thông báo trạng thái đơn nhóm (đã đặt, đã khóa, hoặc cảnh báo kết nối) */}
       {group.status === 'completed' && (
         <div className="bg-[#059669] text-white py-3.5 px-4 text-center shadow-md">
           <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-center gap-3 text-[14px] font-medium">
@@ -530,9 +567,9 @@ export default function GroupOrderRoomPage({
         </div>
       )}
 
-      {/* Main Room Container */}
+      {/* Khung nội dung chính của phòng đặt nhóm */}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-        {/* Room Header Card */}
+        {/* Thẻ tiêu đề phòng nhóm & các nút chia sẻ */}
         <div className="bg-white rounded-3xl p-6 sm:p-7 border border-[#e5e7eb] shadow-sm space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#f3f4f6]">
             <div>
@@ -553,7 +590,7 @@ export default function GroupOrderRoomPage({
               </p>
             </div>
 
-            {/* Group Code & Share Buttons */}
+            {/* Mã phòng & các nút sao chép mã, chia sẻ link, tạo QR, làm mới */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center bg-[#f8fafc] border border-[#e5e7eb] rounded-2xl px-3 py-1.5">
                 <span className="text-[11px] font-semibold text-[#717680] mr-2">MÃ PHÒNG:</span>
@@ -594,7 +631,7 @@ export default function GroupOrderRoomPage({
             </div>
           </div>
 
-          {/* Compact Group Discount Status Bar (Requirement 3) */}
+          {/* Thanh hiển thị mức ưu đãi giảm giá nhóm theo các mốc thành viên */}
           <div className="bg-[#fff1f2] border border-[#fecdd3] rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[13px]">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#A30029] shrink-0" />
@@ -621,7 +658,7 @@ export default function GroupOrderRoomPage({
           </div>
         </div>
 
-        {/* Members & Items Live List */}
+        {/* Danh sách thành viên và các món đã chọn theo thời gian thực */}
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-xl font-bold text-[#181d26] flex items-center gap-2">
@@ -629,7 +666,7 @@ export default function GroupOrderRoomPage({
               Danh sách món từng thành viên ({group.members?.length || 0})
             </h2>
 
-            {/* Prominent Add Food Button for Current User */}
+            {/* Nút thêm món nổi bật cho thành viên hiện tại khi phòng đang mở */}
             {group.status === 'active' && myMemberId && (
               <button
                 type="button"
@@ -656,7 +693,7 @@ export default function GroupOrderRoomPage({
                       : 'border-[#e5e7eb] shadow-2xs'
                   }`}
                 >
-                  {/* Member Header */}
+                  {/* Tiêu đề thẻ thành viên và tổng tiền riêng */}
                   <div className="flex items-center justify-between pb-2 border-b border-[#f3f4f6]">
                     <div className="flex items-center gap-2">
                       <div className="w-7 h-7 rounded-full bg-[#f3f4f6] text-[#181d26] font-bold text-xs flex items-center justify-center">
@@ -699,7 +736,7 @@ export default function GroupOrderRoomPage({
                     </div>
                   </div>
 
-                  {/* Member Items */}
+                  {/* Danh sách món ăn trong phần của thành viên */}
                   {member.items && member.items.length > 0 && (
                     <div className="pt-2">
                       <div className="space-y-1.5">
@@ -732,7 +769,7 @@ export default function GroupOrderRoomPage({
                                 {formatVND(it.price * it.quantity)}
                               </span>
 
-                              {/* Controls for current member or Host */}
+                              {/* Nút tăng/giảm/xóa cho chính thành viên hoặc nút xóa món của trưởng nhóm */}
                               {group.status === 'active' && (
                                 <div className="flex items-center gap-1 ml-1">
                                   {isMe ? (
@@ -781,7 +818,7 @@ export default function GroupOrderRoomPage({
           </div>
         </div>
 
-        {/* Bill Summary & Host Checkout Floating Bar */}
+        {/* Bảng tổng kết hóa đơn nhóm và thanh thao tác của trưởng nhóm */}
         <div className="bg-white rounded-3xl p-6 border border-[#e5e7eb] shadow-xl space-y-4">
           <div className="space-y-2">
             <div className="flex justify-between text-[14px] text-[#555a64]">
@@ -811,7 +848,7 @@ export default function GroupOrderRoomPage({
             </div>
           </div>
 
-          {/* Action Buttons (Requirement 8: Khóa phòng mới hiện nút thanh toán) */}
+          {/* Các nút hành động: Trưởng nhóm phải khóa phòng trước khi hiện nút thanh toán */}
           <div className="pt-3 flex flex-col sm:flex-row gap-3">
             {isHost ? (
               <>
@@ -857,7 +894,7 @@ export default function GroupOrderRoomPage({
         </div>
       </div>
 
-      {/* QR Code Modal */}
+      {/* Modal hiển thị mã QR mời bạn bè quét để vào phòng nhóm */}
       {showQrModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-sm w-full space-y-5 text-center relative shadow-2xl animate-in fade-in zoom-in duration-200">
@@ -904,7 +941,7 @@ export default function GroupOrderRoomPage({
         </div>
       )}
 
-      {/* Join Room Modal (Requirement 2: Bắt buộc có tài khoản) */}
+      {/* Modal tham gia phòng nhóm (yêu cầu đăng nhập tài khoản NooNee) */}
       {showJoinModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-5 shadow-2xl relative animate-in fade-in zoom-in duration-200">
@@ -1034,11 +1071,11 @@ export default function GroupOrderRoomPage({
         </div>
       )}
 
-      {/* Dish Picker Modal */}
+      {/* Modal chọn món ăn, topping, số lượng và ghi chú vào phần cá nhân */}
       {showFoodPicker && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom duration-200">
-            {/* Modal Header */}
+            {/* Đầu modal chọn món */}
             <div className="p-5 border-b border-[#f3f4f6] flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold text-[#181d26]">
@@ -1059,11 +1096,11 @@ export default function GroupOrderRoomPage({
               </button>
             </div>
 
-            {/* Modal Body */}
+            {/* Thân modal: hiển thị danh sách tìm món hoặc form tùy chỉnh món đã chọn */}
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
               {!selectedProduct ? (
                 <>
-                  {/* Search Bar */}
+                  {/* Thanh tìm kiếm món ăn */}
                   <div className="relative">
                     <Search className="w-4 h-4 text-[#717680] absolute left-3.5 top-3.5" />
                     <input
@@ -1075,7 +1112,7 @@ export default function GroupOrderRoomPage({
                     />
                   </div>
 
-                  {/* Product List */}
+                  {/* Danh sách sản phẩm khả dụng tại chi nhánh của phòng */}
                   <div className="space-y-3">
                     {products
                       .filter((p) => {
@@ -1115,7 +1152,7 @@ export default function GroupOrderRoomPage({
                   </div>
                 </>
               ) : (
-                /* Customize Selected Product */
+                /* Form tùy chỉnh topping, ghi chú và số lượng cho món vừa chọn */
                 <div className="space-y-5">
                   <div className="flex gap-4 items-center">
                     <img
@@ -1131,7 +1168,7 @@ export default function GroupOrderRoomPage({
                     </div>
                   </div>
 
-                  {/* Toppings Selection */}
+                  {/* Danh sách chọn thêm topping */}
                   {selectedProduct.toppings && selectedProduct.toppings.length > 0 && (
                     <div className="space-y-2.5">
                       <label className="block text-[13px] font-bold text-[#181d26]">
@@ -1174,7 +1211,7 @@ export default function GroupOrderRoomPage({
                     </div>
                   )}
 
-                  {/* Note Input */}
+                  {/* Ô nhập ghi chú riêng cho món */}
                   <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between">
                       <label className="block text-[13px] font-bold text-[#181d26]">
@@ -1192,7 +1229,7 @@ export default function GroupOrderRoomPage({
                     />
                   </div>
 
-                  {/* Quantity Selector */}
+                  {/* Bộ chọn số lượng món */}
                   <div className="flex items-center justify-between pt-2">
                     <span className="text-[14px] font-bold text-[#181d26]">Số lượng:</span>
                     <div className="flex items-center gap-3">
@@ -1215,7 +1252,7 @@ export default function GroupOrderRoomPage({
               )}
             </div>
 
-            {/* Modal Footer */}
+            {/* Chân modal: nút quay lại chọn món khác và nút xác nhận thêm vào phần cá nhân */}
             {selectedProduct && (
               <div className="p-4 border-t border-[#f3f4f6] flex gap-3">
                 <button

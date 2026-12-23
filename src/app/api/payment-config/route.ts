@@ -1,12 +1,17 @@
+/**
+ * API Route cung cấp thông tin cấu hình thanh toán VietQR công khai cho phía client.
+ * Thuộc tính năng Thanh toán chuyển khoản SePay / VietQR của NooNee Food.
+ */
 import { NextResponse } from 'next/server';
 import { getPublicPaymentConfig } from '@/lib/sepay';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Returns strictly public VietQR payment display metadata from server env vars.
- * Keeps SEPAY_API_TOKEN strictly server-side while allowing client payment pages
- * to read SEPAY_BANK_NAME, SEPAY_BANK_ACCOUNT, SEPAY_ACCOUNT_NAME, and sandbox mode.
+ * GET /api/payment-config
+ * Trả về các thông tin hiển thị công khai của tài khoản nhận VietQR lấy từ biến môi trường server.
+ * Giữ tuyệt đối bí mật SEPAY_API_TOKEN ở phía server, chỉ trả về tên ngân hàng, số tài khoản,
+ * tên chủ tài khoản và trạng thái bật/tắt chế độ giả lập (sandbox) cho trang thanh toán.
  */
 export async function GET() {
   const config = getPublicPaymentConfig();

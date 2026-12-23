@@ -1,22 +1,32 @@
 'use client';
 
+/**
+ * Component hiệu ứng chờ tải trang dạng đường cong Hypotrochoid (Spirograph) của NooNee Food.
+ * Sử dụng SVG kết hợp `requestAnimationFrame` để vẽ quỹ đạo toán học biến thiên nhịp nhàng
+ * cùng dải hạt chuyển động mượt mà ở chế độ thường hoặc phủ toàn màn hình (`fullScreen`).
+ */
+
 import React, { useEffect, useRef } from 'react';
 
+/**
+ * Thuộc tính cấu hình cho component HypotrochoidLoader.
+ */
 interface HypotrochoidLoaderProps {
-  /** Size of the SVG canvas in px */
+  /** Kích thước khung SVG tính theo pixel (mặc định 120). */
   size?: number;
-  /** Main accent color (stroke + particles) */
+  /** Màu nhấn chính cho nét vẽ quỹ đạo và các hạt chuyển động. */
   color?: string;
-  /** Optional label shown below the animation */
+  /** Nhãn chữ tùy chọn hiển thị phía dưới hoạt ảnh tải. */
   label?: string;
-  /** Wrapper class */
+  /** Lớp CSS tùy chỉnh cho khung bao ngoài. */
   className?: string;
-  /** Full-screen overlay mode */
+  /** Bật chế độ lớp phủ toàn màn hình khi tải trang. */
   fullScreen?: boolean;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+// Cấu hình tham số hình học và nhịp thời gian cho đường cong Hypotrochoid
 const config = {
   particleCount: 82,
   trailSpan: 0.46,
@@ -32,6 +42,11 @@ const config = {
   spiroScale: 3.05,
 };
 
+/**
+ * Tính toán tọa độ (x, y) trên đường cong Hypotrochoid tại tiến độ góc `progress` [0..1].
+ * @param progress Tiến độ vòng lặp chuẩn hóa trong khoảng [0, 1].
+ * @param detailScale Hệ số co giãn biên độ theo nhịp thở (pulse).
+ */
 function point(
   progress: number,
   detailScale: number,
@@ -45,12 +60,16 @@ function point(
   const y =
     (config.spiroR - r) * Math.sin(t) -
     d * Math.sin(((config.spiroR - r) / r) * t);
+  // Dịch tâm về giữa viewBox 100x100 (tọa độ 50, 50)
   return {
     x: 50 + x * config.spiroScale,
     y: 50 + y * config.spiroScale,
   };
 }
 
+/**
+ * Tạo chuỗi thuộc tính `d` cho phần tử SVG `<path>` bằng cách lấy mẫu `steps` điểm dọc theo quỹ đạo.
+ */
 function buildPath(detailScale: number, steps = 480): string {
   return Array.from({ length: steps + 1 }, (_, index) => {
     const p = point(index / steps, detailScale);
@@ -58,16 +77,25 @@ function buildPath(detailScale: number, steps = 480): string {
   }).join(' ');
 }
 
+/**
+ * Chuẩn hóa giá trị tiến độ về đoạn [0, 1) kể cả khi đầu vào âm (dùng cho vệt đuôi hạt).
+ */
 function normalizeProgress(progress: number): number {
   return ((progress % 1) + 1) % 1;
 }
 
+/**
+ * Tính hệ số dao động nhịp thở của đường cong theo thời gian thực để hình khối co giãn nhẹ.
+ */
 function getDetailScale(time: number): number {
   const pulseProgress = (time % config.pulseDurationMs) / config.pulseDurationMs;
   const pulseAngle = pulseProgress * Math.PI * 2;
   return 0.52 + ((Math.sin(pulseAngle + 0.55) + 1) / 2) * 0.48;
 }
 
+/**
+ * Component hiển thị vòng lặp hoạt ảnh Hypotrochoid bằng SVG và thao tác DOM trực tiếp để đạt 60fps.
+ */
 export default function HypotrochoidLoader({
   size = 120,
   color = '#A30029',
@@ -80,12 +108,13 @@ export default function HypotrochoidLoader({
   const particlesRef = useRef<SVGCircleElement[]>([]);
   const rafRef = useRef<number>(0);
 
+  // Khởi tạo các phần tử hạt SVG một lần và cập nhật khung hình liên tục qua requestAnimationFrame
   useEffect(() => {
     const group = groupRef.current;
     const pathEl = pathRef.current;
     if (!group || !pathEl) return;
 
-    // Build particle circles once
+    // Tạo danh sách các hạt `<circle>` một lần duy nhất để tái sử dụng trong vòng lặp animation
     const circles: SVGCircleElement[] = [];
     for (let i = 0; i < config.particleCount; i++) {
       const circle = document.createElementNS(SVG_NS, 'circle');
@@ -102,8 +131,10 @@ export default function HypotrochoidLoader({
       const progress = (time % config.durationMs) / config.durationMs;
       const detailScale = getDetailScale(time);
 
+      // Cập nhật đường dẫn quỹ đạo nền theo nhịp co giãn hiện tại
       pathEl!.setAttribute('d', buildPath(detailScale));
 
+      // Cập nhật vị trí, bán kính và độ mờ giảm dần cho từng hạt tạo hiệu ứng vệt sao chổi
       circles.forEach((node, index) => {
         const tailOffset = index / (config.particleCount - 1);
         const p = point(
@@ -124,11 +155,12 @@ export default function HypotrochoidLoader({
 
     return () => {
       cancelAnimationFrame(rafRef.current);
-      // Remove dynamically created circles on unmount
+      // Gỡ bỏ toàn bộ các hạt SVG được tạo động khi component unmount hoặc đổi màu
       circles.forEach((c) => c.parentNode?.removeChild(c));
     };
   }, [color]);
 
+  // Khối giao diện lõi gồm SVG animation và nhãn chú thích bên dưới
   const loader = (
     <div
       className={`flex flex-col items-center justify-center gap-3 ${className}`}
@@ -161,6 +193,7 @@ export default function HypotrochoidLoader({
     </div>
   );
 
+  // Nếu bật fullScreen thì bọc trong lớp phủ cố định che toàn bộ màn hình
   if (fullScreen) {
     return (
       <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#FFFAF0]">

@@ -1,3 +1,9 @@
+/**
+ * API Route quản lý danh sách sản phẩm (món ăn) trong thực đơn NooNee Food.
+ * Thuộc tính năng Thực đơn (Menu) cho khách hàng và Quản lý sản phẩm cho Admin/Manager.
+ * - GET: Lấy danh sách món ăn theo danh mục, từ khóa tìm kiếm, món nổi bật, chi nhánh và phân trang.
+ * - POST: Thêm món ăn mới vào thực đơn (chỉ dành cho Admin hoặc Manager).
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getProducts, createProduct, logAdminAction, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
@@ -7,6 +13,10 @@ import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Ánh xạ mã lỗi SQL Server (trùng lặp, khóa ngoại, thiếu trường bắt buộc, mất kết nối)
+ * sang HTTP status code và thông báo tiếng Việt thân thiện.
+ */
 function mapCatalogSqlError(error: any, fallbackMsg: string) {
   const num = Number(error?.number ?? error?.originalError?.info?.number);
   if (num === 547 || num === 2627 || num === 2601) {
@@ -30,11 +40,15 @@ function mapCatalogSqlError(error: any, fallbackMsg: string) {
   return NextResponse.json({ success: false, message: fallbackMsg }, { status: 500 });
 }
 
+/**
+ * GET /api/products
+ * Trả về danh sách món ăn đang phục vụ theo bộ lọc và áp dụng cache HTTP phù hợp.
+ */
 export async function GET(request: NextRequest) {
   try {
     const ip = getClientIp(request);
     
-    // Anti-scraping rate limiter: max 80 requests/minute per IP
+    // Giới hạn tần suất chống thu thập dữ liệu tự động: tối đa 80 lượt/phút mỗi IP
     const rateCheck = checkRateLimit(`products_get:${ip}`, 80, 60000);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -43,6 +57,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // Đọc và chuẩn hóa các tham số lọc từ query string
     const { searchParams } = new URL(request.url);
     const categoryId = searchParams.get('categoryId') ? parseInt(searchParams.get('categoryId')!, 10) : undefined;
     const rawSearch = searchParams.get('search') || undefined;
@@ -74,8 +89,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * POST /api/products
+ * Tạo món ăn mới (yêu cầu quyền Admin hoặc Manager), tự động gán chi nhánh nếu người tạo là Manager.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Giới hạn tần suất tạo món mới theo IP (tối đa 20 lần/phút)
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`products_post:${ip}`, 20, 60000);
     if (!rateCheck.allowed) {
@@ -95,6 +115,7 @@ export async function POST(request: NextRequest) {
       throw authErr;
     }
 
+    // Chỉ Admin hoặc Manager mới được phép thêm món ăn
     if (liveUser.role !== 'admin' && liveUser.role !== 'manager') {
       return NextResponse.json(
         { success: false, message: 'Bạn không có quyền thêm món ăn mới' },
@@ -125,6 +146,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Thời gian chuẩn bị phải là số nguyên >= 1' }, { status: 400 });
     }
 
+    // Manager chỉ được tạo món thuộc chi nhánh mình quản lý; Admin có thể tạo món dùng chung (null) hoặc theo chi nhánh 1/2
     let resolvedBranchId: number | null;
     if (liveUser.role === 'manager') {
       resolvedBranchId = liveUser.branchId || 1;
@@ -160,6 +182,7 @@ export async function POST(request: NextRequest) {
       toppings: body.toppings || [],
     });
 
+    // Ghi log thao tác quản trị khi tạo món thành công
     await logAdminAction({
       adminId: liveUser.id,
       adminName: liveUser.fullName || liveUser.username,

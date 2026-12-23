@@ -1,3 +1,10 @@
+/**
+ * Thư viện xác thực và phân quyền phía máy chủ (Server-side Authentication & Authorization) của NooNee Food.
+ * Chức năng chính:
+ * - Ký và xác thực JWT token cho phiên đăng nhập (hỗ trợ header Authorization Bearer và HttpOnly cookie).
+ * - Kiểm tra quyền đăng nhập (`requireAuth`), quyền Tổng quản lý (`requireAdmin`) và vai trò cổng quản trị (`isPortalRole`).
+ * - Truy xuất bản ghi người dùng trực tiếp từ SQL Server (`resolveLiveUser`, `resolveLiveAdmin`) để chặn tài khoản bị khóa hoặc thu hồi phiên qua `tokenVersion`.
+ */
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { User, UserRole } from '@/types';
@@ -6,8 +13,10 @@ import { AuthError, resolveLiveUserWithFetcher, shouldClearAuthCookieOnStatus } 
 
 export { AuthError, shouldClearAuthCookieOnStatus };
 
+/** Thời hạn hiệu lực của JWT token đăng nhập */
 const JWT_EXPIRES_IN = '7d';
 
+/** Lấy khóa bí mật ký JWT từ biến môi trường; bắt buộc phải cấu hình ở môi trường production */
 function getJwtSecret(): string {
   const secret = (process.env.JWT_SECRET || '').trim();
   if (secret) return secret;
@@ -17,6 +26,7 @@ function getJwtSecret(): string {
   return 'noonee-development-only-secret';
 }
 
+/** Dữ liệu payload lưu bên trong JWT token */
 export interface JwtPayload {
   userId: number;
   username: string;
@@ -25,12 +35,13 @@ export interface JwtPayload {
   tokenVersion?: number;
 }
 
+/** Kiểm tra vai trò có được phép truy cập cổng quản trị (Tổng quản lý, Quản lý cơ sở hoặc Nhân viên) hay không */
 export function isPortalRole(role?: string | null): boolean {
   return role === 'admin' || role === 'manager' || role === 'staff';
 }
 
 /**
- * Generate a JWT token for a user
+ * Tạo JWT token cho người dùng (bao gồm vai trò, cơ sở phụ trách và `tokenVersion` để hỗ trợ thu hồi phiên)
  */
 export function generateToken(user: User): string {
   const payload: JwtPayload = {
@@ -44,7 +55,7 @@ export function generateToken(user: User): string {
 }
 
 /**
- * Verify and decode a JWT token
+ * Giải mã và kiểm tra chữ ký/hạn dùng của JWT token; trả về `null` nếu token không hợp lệ
  */
 export function verifyToken(token: string): JwtPayload | null {
   try {
@@ -55,8 +66,8 @@ export function verifyToken(token: string): JwtPayload | null {
 }
 
 /**
- * Extract JWT token from request Authorization header or Cookie
- * Supports: "Bearer <token>", raw token, or auth_token / token cookie
+ * Trích xuất JWT token từ header `Authorization` hoặc Cookie của request.
+ * Hỗ trợ dạng `"Bearer <token>"`, token thô, hoặc cookie `auth_token` / `token`.
  */
 function extractToken(request: NextRequest): string | null {
   const authHeader = request.headers.get('authorization');
@@ -74,7 +85,7 @@ function extractToken(request: NextRequest): string | null {
 }
 
 /**
- * Authenticate request - returns user payload or null
+ * Xác thực request — trả về payload người dùng nếu token hợp lệ hoặc `null` nếu chưa đăng nhập
  */
 export function authenticateRequest(request: NextRequest): JwtPayload | null {
   const token = extractToken(request);
@@ -83,7 +94,7 @@ export function authenticateRequest(request: NextRequest): JwtPayload | null {
 }
 
 /**
- * Require authenticated user - returns user payload or throws
+ * Yêu cầu người dùng đã đăng nhập — trả về payload hoặc ném `AuthError(401)` nếu chưa xác thực
  */
 export function requireAuth(request: NextRequest): JwtPayload {
   const payload = authenticateRequest(request);
@@ -94,7 +105,7 @@ export function requireAuth(request: NextRequest): JwtPayload {
 }
 
 /**
- * Require Super Admin (Tổng quản lý) role - returns user payload or throws
+ * Yêu cầu quyền Tổng quản lý (`admin`) dựa trên JWT payload — ném `AuthError(403)` nếu không đủ quyền
  */
 export function requireAdmin(request: NextRequest): JwtPayload {
   const payload = requireAuth(request);
@@ -105,7 +116,8 @@ export function requireAdmin(request: NextRequest): JwtPayload {
 }
 
 /**
- * Resolve live user record from DB (ensuring account is not locked/deleted, tokenVersion matches, and role/branchId are fresh)
+ * Truy vấn bản ghi người dùng mới nhất từ cơ sở dữ liệu
+ * (đảm bảo tài khoản chưa bị khóa/xóa, khớp `tokenVersion`, đồng thời cập nhật `role` và `branchId` mới nhất)
  */
 export async function resolveLiveUser(request: NextRequest): Promise<User> {
   const payload = requireAuth(request);
@@ -113,7 +125,7 @@ export async function resolveLiveUser(request: NextRequest): Promise<User> {
 }
 
 /**
- * Resolve live Super Admin user from DB (enforces isActive and tokenVersion revocation)
+ * Truy vấn người dùng Tổng quản lý (`admin`) trực tiếp từ DB (kiểm tra cả `isActive` và thu hồi phiên qua `tokenVersion`)
  */
 export async function resolveLiveAdmin(request: NextRequest): Promise<User> {
   const liveUser = await resolveLiveUser(request);

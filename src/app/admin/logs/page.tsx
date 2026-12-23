@@ -1,10 +1,19 @@
 'use client';
 
+/**
+ * Trang Nhật ký thao tác Admin (Audit Logs) của NooNee Food.
+ * Chức năng: Hiển thị lịch sử các hành động quan trọng của nhân sự quản trị (duyệt/hủy đơn,
+ * quản lý bàn QR, thêm/sửa/xóa món ăn) theo chi nhánh, hỗ trợ tìm kiếm và lọc theo nhóm đối tượng.
+ */
+
 import React, { useEffect, useState, useCallback } from 'react';
 import { CiSearch as Search, CiRedo as RefreshCw } from 'react-icons/ci';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 import type { AdminLog } from '@/types';
 
+/**
+ * Bảng ánh xạ mã hành động (`action`) sang nhãn hiển thị tiếng Việt và class màu badge tương ứng.
+ */
 const ACTION_LABELS: Record<string, { label: string; cls: string }> = {
   UPDATE_ORDER_STATUS: { label: 'Cập nhật đơn', cls: 'bg-[#eff6ff] text-[#2563eb] border-[#bfdbfe]' },
   CANCEL_ORDER: { label: 'Hủy đơn', cls: 'bg-[#fff1f2] text-[#A30029] border-[#fecdd3]' },
@@ -20,13 +29,21 @@ const ACTION_LABELS: Record<string, { label: string; cls: string }> = {
   DELETE_PRODUCT: { label: 'Xóa món', cls: 'bg-[#fff1f2] text-[#A30029] border-[#fecdd3]' },
 };
 
+/**
+ * Component trang xem nhật ký thao tác hệ thống dành cho quản trị viên.
+ */
 export default function AdminLogsPage() {
+  // Cơ sở đang lọc ở header quản trị
   const { adminBranch } = useAdminBranch();
   const [logs, setLogs] = useState<AdminLog[]>([]);
   const [loading, setLoading] = useState(true);
+  // Từ khóa tìm kiếm và bộ lọc nhóm đối tượng tác động
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'Order' | 'Table' | 'Product'>('all');
 
+  /**
+   * Gọi API `/api/admin/logs` để lấy danh sách nhật ký theo cơ sở đang chọn.
+   */
   const fetchLogs = useCallback(async () => {
     setLoading(true);
     try {
@@ -40,10 +57,12 @@ export default function AdminLogsPage() {
     }
   }, [adminBranch]);
 
+  // Tự động tải lại nhật ký mỗi khi hàm `fetchLogs` (hoặc `adminBranch`) thay đổi
   useEffect(() => {
     fetchLogs();
   }, [fetchLogs]);
 
+  // Lọc nhật ký phía client theo loại đối tượng (`targetType`) và từ khóa tìm kiếm
   const filtered = logs.filter((l) => {
     if (typeFilter !== 'all' && l.targetType !== typeFilter) return false;
     const q = search.trim().toLowerCase();
@@ -58,6 +77,7 @@ export default function AdminLogsPage() {
 
   return (
     <div className="space-y-5">
+      {/* Tiêu đề trang và nút làm mới dữ liệu nhật ký */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Nhật ký thao tác Admin</h1>
@@ -75,6 +95,7 @@ export default function AdminLogsPage() {
         </button>
       </div>
 
+      {/* Thanh tìm kiếm từ khóa và các nút lọc theo loại đối tượng (Đơn hàng, Bàn & QR, Thực đơn) */}
       <div className="bg-white p-3.5 rounded-[10px] border border-[#dddddd] flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-[#9297a0] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -109,6 +130,7 @@ export default function AdminLogsPage() {
         </div>
       </div>
 
+      {/* Bảng hiển thị danh sách nhật ký thao tác */}
       <div className="bg-white rounded-[10px] border border-[#dddddd] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-[13px] text-left min-w-[700px]">

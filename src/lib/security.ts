@@ -1,22 +1,23 @@
 /**
- * Comprehensive Web Security Utilities
- * - Honeypot anti-bot validation
- * - WAF threat detection (SQLi, Path Traversal, XSS)
- * - Bad bot & malicious scraper detection
- * - Input sanitization
+ * Bộ tiện ích bảo mật web toàn diện cho hệ thống NooNee Food
+ * - Xác thực trường bẫy chống bot (Honeypot)
+ * - Phát hiện mối đe dọa WAF (SQL Injection, Path Traversal, XSS)
+ * - Phát hiện công cụ rà quét lỗ hổng và bot thu thập dữ liệu độc hại
+ * - Làm sạch (sanitize) dữ liệu đầu vào từ người dùng
  */
 
 import { blacklistIp } from './rateLimit.ts';
 
+/** Kết quả kiểm tra bẫy Honeypot cho biểu mẫu gửi lên */
 export interface HoneypotResult {
   isBot: boolean;
   reason?: string;
 }
 
 /**
- * Universal Honeypot Form Inspector
- * Checks for hidden honeypot fields filled by automated bots
- * and checks submission time threshold (bots submit in < 800ms)
+ * Trình kiểm tra biểu mẫu Honeypot đa năng
+ * Kiểm tra các trường ẩn (honeypot) bị bot tự động điền
+ * và kiểm tra ngưỡng thời gian gửi biểu mẫu (bot thường gửi trong < 800ms)
  */
 export function verifyHoneypot(
   body: any,
@@ -26,7 +27,7 @@ export function verifyHoneypot(
     return { isBot: false };
   }
 
-  // 1. Check decoy honeypot fields (should always be empty for legitimate humans)
+  // 1. Kiểm tra các trường mồi honeypot (người dùng thật sẽ luôn để trống các trường ẩn này)
   const honeypotFields = [
     'hp_bot_trap',
     'hp_code',
@@ -38,6 +39,7 @@ export function verifyHoneypot(
 
   for (const field of honeypotFields) {
     if (body[field] !== undefined && body[field] !== null && String(body[field]).trim() !== '') {
+      // Đưa IP vào danh sách đen tạm thời (12 giờ) nếu phát hiện bot điền vào trường bẫy
       if (options?.clientIp) {
         blacklistIp(options.clientIp, `Honeypot field '${field}' filled by automated bot`, 12 * 60 * 60 * 1000);
       }
@@ -48,13 +50,13 @@ export function verifyHoneypot(
     }
   }
 
-  // 2. Optional: Submission time check (if hp_timestamp is supplied)
+  // 2. Tuỳ chọn: Kiểm tra thời gian thao tác gửi biểu mẫu (nếu client gửi kèm hp_timestamp)
   if (body.hp_timestamp) {
     const renderTime = Number(body.hp_timestamp);
     if (!isNaN(renderTime) && renderTime > 0) {
       const elapsedMs = Date.now() - renderTime;
       const minMs = (options?.minTimeSeconds || 0.8) * 1000;
-      // If submitted impossibly fast (under 800ms) with multiple fields filled
+      // Nếu thời gian gửi quá nhanh (dưới 800ms mặc định) so với thao tác của người thật
       if (elapsedMs > 0 && elapsedMs < minMs) {
         return {
           isBot: true,
@@ -68,7 +70,7 @@ export function verifyHoneypot(
 }
 
 /**
- * Known aggressive scrapers, automated vulnerability scanners, and exploit tools
+ * Danh sách User-Agent của các công cụ rà quét lỗ hổng tự động và trình thu thập dữ liệu tấn công phổ biến
  */
 const KNOWN_ATTACK_AGENTS = [
   'sqlmap',
@@ -85,7 +87,7 @@ const KNOWN_ATTACK_AGENTS = [
 ];
 
 /**
- * Detect if User-Agent belongs to a known exploit tool or scanner
+ * Kiểm tra xem chuỗi User-Agent có thuộc về công cụ tấn công hoặc máy quét lỗ hổng đã biết hay không
  */
 export function isMaliciousTool(userAgent: string | null | undefined): boolean {
   if (!userAgent) return false;
@@ -94,7 +96,7 @@ export function isMaliciousTool(userAgent: string | null | undefined): boolean {
 }
 
 /**
- * Threat Patterns for SQL Injection, Path Traversal, XSS
+ * Các mẫu nhận diện tấn công: SQL Injection, Path Traversal và XSS
  */
 const SQLI_PATTERNS = [
   /(\bunion\b\s+.*\bselect\b)/i,
@@ -106,6 +108,7 @@ const SQLI_PATTERNS = [
   /(\s--\s|\/\*[\s\S]*\*\/)/,
 ];
 
+/** Các mẫu nhận diện tấn công dò đường dẫn (Path Traversal) */
 const PATH_TRAVERSAL_PATTERNS = [
   /(\.\.\/|\.\.\\)/,
   /(\.\.%2f|\.\.%5c)/i,
@@ -113,6 +116,7 @@ const PATH_TRAVERSAL_PATTERNS = [
   /(\/etc\/passwd|win\.ini|boot\.ini)/i,
 ];
 
+/** Các mẫu nhận diện chèn mã độc XSS (Cross-Site Scripting) */
 const XSS_PATTERNS = [
   /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/i,
   /javascript\s*:/i,
@@ -123,17 +127,17 @@ const XSS_PATTERNS = [
 ];
 
 /**
- * Threat inspection for URLs and incoming strings
+ * Kiểm tra chuỗi đầu vào hoặc URL để phát hiện dấu hiệu tấn công (SQLi, Path Traversal, XSS)
  */
 export function inspectThreat(text: string): { dangerous: boolean; type?: string; match?: string } {
   if (!text || typeof text !== 'string') return { dangerous: false };
 
-  // Decode URI component safely for inspection
+  // Giải mã URI an toàn trước khi đối chiếu các biểu thức chính quy
   let decoded = text;
   try {
     decoded = decodeURIComponent(text);
   } catch {
-    // ignore decode error
+    // Bỏ qua nếu chuỗi mã hóa URI không hợp lệ
   }
 
   for (const pattern of SQLI_PATTERNS) {
@@ -158,25 +162,25 @@ export function inspectThreat(text: string): { dangerous: boolean; type?: string
 }
 
 /**
- * Clean and sanitize user input text
- * - Strips all HTML tags
- * - Converts control characters
- * - Trims whitespace and clamps maximum length
+ * Làm sạch và chuẩn hóa chuỗi văn bản do người dùng nhập vào
+ * - Loại bỏ toàn bộ thẻ HTML
+ * - Loại bỏ liên kết giao thức javascript:
+ * - Chuẩn hóa khoảng trắng và giới hạn độ dài tối đa
  */
 export function sanitizeText(val: any, maxLength: number = 2000): string {
   if (val === null || val === undefined) return '';
   let str = String(val).trim();
 
-  // Strip HTML tags
+  // Loại bỏ các thẻ HTML
   str = str.replace(/<[^>]*>?/gm, '');
 
-  // Strip script/javascript links
+  // Loại bỏ liên kết chứa mã script/javascript:
   str = str.replace(/javascript:/gi, '');
 
-  // Normalize excessive whitespaces
+  // Chuẩn hóa các khoảng trắng liên tiếp thành một dấu cách
   str = str.replace(/\s+/g, ' ');
 
-  // Enforce max length
+  // Giới hạn độ dài tối đa của chuỗi
   if (str.length > maxLength) {
     str = str.substring(0, maxLength);
   }
@@ -184,4 +188,5 @@ export function sanitizeText(val: any, maxLength: number = 2000): string {
   return str.trim();
 }
 
+/** Tái xuất hàm kiểm tra magic bytes của tệp ảnh hợp lệ từ imageValidation */
 export { hasValidImageMagicBytes } from './imageValidation.ts';

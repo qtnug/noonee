@@ -1,5 +1,14 @@
+/**
+ * Dữ liệu cấu hình danh sách cơ sở (chi nhánh) và các hàm tính khoảng cách địa lý cho NooNee Food.
+ * Chức năng chính:
+ * - Khai báo thông tin 2 cơ sở tại Hà Nội (120 Yên Lãng và 269 Cầu Giấy) kèm tọa độ GPS, giờ mở cửa, hotline.
+ * - Tra cứu cơ sở theo ID (`getBranchById`).
+ * - Tính khoảng cách đường bộ ước tính theo công thức Haversine (`calculateBranchDistanceKm`)
+ *   và tìm cơ sở gần vị trí khách hàng nhất (`findNearestBranch`).
+ */
 import type { Branch } from '../types/index.ts';
 
+/** Danh sách các cơ sở đang hoạt động của NooNee Food */
 export const BRANCHES: Branch[] = [
   {
     id: 1,
@@ -30,6 +39,7 @@ export const BRANCHES: Branch[] = [
   },
 ];
 
+/** Tra cứu thông tin cơ sở theo ID; mặc định trả về cơ sở 1 (120 Yên Lãng) nếu không tìm thấy */
 export function getBranchById(id?: number | string | null): Branch {
   if (!id) return BRANCHES[0];
   const numId = Number(id);
@@ -38,7 +48,8 @@ export function getBranchById(id?: number | string | null): Branch {
 }
 
 /**
- * Standard Haversine formula to compute great-circle distance in km (road-adjusted)
+ * Tính khoảng cách đường bộ ước tính (km) giữa 2 tọa độ bằng công thức Haversine,
+ * có nhân hệ số hiệu chỉnh lộ trình thực tế trong nội thành Hà Nội.
  */
 export function calculateBranchDistanceKm(
   lat1: number,
@@ -46,7 +57,7 @@ export function calculateBranchDistanceKm(
   lat2: number,
   lon2: number
 ): number {
-  const R = 6371; // Earth radius in km
+  const R = 6371; // Bán kính Trái Đất tính theo km
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
   const a =
@@ -57,12 +68,12 @@ export function calculateBranchDistanceKm(
     Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   const straightDist = R * c;
-  // Multiply by 1.35 factor to reflect real Hanoi road routing
+  // Nhân hệ số 1.35 để phản ánh quãng đường di chuyển thực tế theo đường phố Hà Nội (làm tròn 1 chữ số thập phân)
   return Math.round(straightDist * 1.35 * 10) / 10;
 }
 
 /**
- * Given user coordinates, determine the nearest branch and distance
+ * Dựa vào tọa độ người dùng, tính khoảng cách tới tất cả cơ sở và xác định cơ sở gần nhất
  */
 export function findNearestBranch(userLat: number, userLng: number): {
   nearestBranch: Branch;

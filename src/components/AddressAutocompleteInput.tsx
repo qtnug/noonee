@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Tệp: AddressAutocompleteInput.tsx
+ * Mục đích: Ô nhập địa chỉ giao hàng tích hợp gợi ý tự động (Autocomplete) qua Goong Maps API
+ * và tự động tính khoảng cách + phí vận chuyển theo cơ sở đang chọn.
+ * Tính năng: Thanh toán / Đặt món giao tận nơi (Goong Maps Address & Shipping Calculator).
+ */
+
 import React, { useState, useEffect, useRef } from 'react';
 import {
   CiMapPin as MapPin,
@@ -10,6 +17,9 @@ import {
 import { GoongPrediction, DistanceCalculationResult } from '@/lib/goong';
 import { formatVND } from '@/lib/utils';
 
+/**
+ * Props đầu vào cho component nhập địa chỉ tự động.
+ */
 interface Props {
   value: string;
   onChange: (address: string) => void;
@@ -23,6 +33,12 @@ interface Props {
   branchId?: number;
 }
 
+/**
+ * Component ô nhập địa chỉ giao hàng thông minh:
+ * - Gợi ý địa chỉ theo thời gian thực (debounce 280ms, có hủy request cũ bằng AbortController).
+ * - Hỗ trợ điều hướng danh sách gợi ý bằng bàn phím (ArrowUp, ArrowDown, Enter, Escape).
+ * - Tự động gọi API tính khoảng cách và phí ship khi chọn gợi ý, rời ô nhập hoặc ngừng gõ 1.2 giây.
+ */
 export default function AddressAutocompleteInput({
   value,
   onChange,
@@ -50,6 +66,7 @@ export default function AddressAutocompleteInput({
   const isUserTypingRef = useRef<boolean>(false);
   const lastCalculatedKeyRef = useRef<string>('');
 
+  // Lưu các callback vào ref để tránh tạo lại closure/effect ngoài ý muốn khi prop thay đổi
   const onDistanceCalculatedRef = useRef(onDistanceCalculated);
   useEffect(() => {
     onDistanceCalculatedRef.current = onDistanceCalculated;
@@ -65,7 +82,7 @@ export default function AddressAutocompleteInput({
     onPlaceIdChangeRef.current = onPlaceIdChange;
   });
 
-  // Calculate distance helper
+  // Hàm gọi API tính khoảng cách và phí giao hàng từ cơ sở hiện tại đến địa chỉ khách nhập
   const calculateDistance = async (params: { placeId?: string; address?: string }) => {
     if (!params.placeId && (!params.address || !params.address.trim())) {
       setDistanceInfo(null);
@@ -97,14 +114,14 @@ export default function AddressAutocompleteInput({
     }
   };
 
-  // Sync internal input value with outer prop (when not typing)
+  // Đồng bộ giá trị ô nhập với prop `value` từ bên ngoài (chỉ khi người dùng không đang gõ)
   useEffect(() => {
     if (value !== inputValue && !isUserTypingRef.current) {
       setInputValue(value || '');
     }
   }, [value]);
 
-  // Auto-calculate shipping distance on initial mount or when external address/branch prop arrives
+  // Tự động tính khoảng cách giao hàng khi khởi tạo hoặc khi prop địa chỉ / cơ sở từ bên ngoài thay đổi
   useEffect(() => {
     const trimmed = (value || '').trim();
     if (!trimmed) {
@@ -115,9 +132,10 @@ export default function AddressAutocompleteInput({
       return;
     }
 
+    // Khóa chống gọi trùng API cho cùng cặp địa chỉ và cơ sở
     const calcKey = `${trimmed}___${branchId ?? 'default'}`;
     if (calcKey === lastCalculatedKeyRef.current) {
-      return; // Already calculated for this address & branch
+      return; // Đã tính khoảng cách cho địa chỉ và cơ sở này rồi
     }
 
     const shouldAutoCalc = autoCalculate ?? Boolean(onDistanceCalculatedRef.current);
@@ -131,7 +149,7 @@ export default function AddressAutocompleteInput({
     }
   }, [value, autoCalculate, branchId]);
 
-  // Handle click outside to close dropdown & cleanup timers on unmount
+  // Đóng danh sách gợi ý khi bấm chuột ra ngoài và dọn dẹp timer / request khi unmount
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
@@ -153,7 +171,7 @@ export default function AddressAutocompleteInput({
     };
   }, []);
 
-  // Fetch predictions when user types
+  // Gọi API gợi ý địa chỉ Goong khi người dùng gõ vào ô nhập liệu
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     isUserTypingRef.current = true;
     const text = e.target.value;
@@ -162,6 +180,7 @@ export default function AddressAutocompleteInput({
     if (onPlaceIdChangeRef.current) onPlaceIdChangeRef.current(null);
     setSelectedIndex(-1);
 
+    // Hủy các timer debounce và request autocomplete đang chờ trước đó
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
@@ -172,6 +191,7 @@ export default function AddressAutocompleteInput({
       abortControllerRef.current.abort();
     }
 
+    // Chỉ tìm kiếm gợi ý khi chuỗi nhập có từ 2 ký tự trở lên
     if (!text.trim() || text.trim().length < 2) {
       setPredictions([]);
       setIsSearching(false);
@@ -202,7 +222,7 @@ export default function AddressAutocompleteInput({
       }
     }, 280);
 
-    // If user types/pastes and stops typing for 1200ms without picking dropdown, auto-calculate
+    // Nếu người dùng gõ/dán địa chỉ rồi dừng 1200ms mà không chọn từ danh sách, tự động tính khoảng cách
     const shouldAutoCalc = autoCalculate ?? Boolean(onDistanceCalculatedRef.current);
     if (shouldAutoCalc && text.trim().length >= 3) {
       calcDebounceTimerRef.current = setTimeout(() => {
@@ -216,6 +236,7 @@ export default function AddressAutocompleteInput({
     }
   };
 
+  // Xử lý khi người dùng chọn một địa chỉ từ danh sách gợi ý
   const handleSelectPrediction = (p: GoongPrediction) => {
     isUserTypingRef.current = false;
     if (calcDebounceTimerRef.current) clearTimeout(calcDebounceTimerRef.current);
@@ -231,6 +252,7 @@ export default function AddressAutocompleteInput({
     calculateDistance({ placeId: p.place_id, address: selected });
   };
 
+  // Xóa trắng địa chỉ đang nhập và đặt lại toàn bộ trạng thái khoảng cách
   const handleClear = () => {
     isUserTypingRef.current = false;
     lastCalculatedKeyRef.current = '';
@@ -245,7 +267,7 @@ export default function AddressAutocompleteInput({
     if (onDistanceCalculatedRef.current) onDistanceCalculatedRef.current(null);
   };
 
-  // Keyboard navigation
+  // Hỗ trợ điều hướng danh sách gợi ý và xác nhận địa chỉ bằng bàn phím
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!isOpen || predictions.length === 0) {
       if (e.key === 'Enter' && inputValue.trim()) {
@@ -288,6 +310,7 @@ export default function AddressAutocompleteInput({
     }
   };
 
+  // Khi rời khỏi ô nhập địa chỉ, chờ 250ms (tránh xung đột với sự kiện chọn gợi ý) rồi tính khoảng cách nếu cần
   const handleBlur = () => {
     isUserTypingRef.current = false;
     setTimeout(() => {
@@ -302,7 +325,7 @@ export default function AddressAutocompleteInput({
 
   return (
     <div ref={containerRef} className="relative w-full space-y-2">
-      {/* Input wrapper */}
+      {/* Khung ô nhập địa chỉ kèm biểu tượng ghim và nút xóa nhanh */}
       <div className="relative flex items-center">
         <div className="absolute left-3.5 text-[#A30029] pointer-events-none">
           <MapPin className="w-5 h-5" />
@@ -344,7 +367,7 @@ export default function AddressAutocompleteInput({
         </div>
       </div>
 
-      {/* Autocomplete Predictions Dropdown */}
+      {/* Danh sách gợi ý địa chỉ thả xuống từ Goong Autocomplete */}
       {isOpen && predictions.length > 0 && (
         <div
           id="address-predictions-list"
@@ -388,7 +411,7 @@ export default function AddressAutocompleteInput({
         </div>
       )}
 
-      {/* Calculating Indicator: compact */}
+      {/* Chỉ báo trạng thái đang tính khoảng cách và phí giao hàng */}
       {isCalculating && (
         <div className="flex items-center gap-2 text-[12px] text-gray-500 py-0.5">
           <Loader2 className="w-3.5 h-3.5 text-[#A30029] animate-spin" />
@@ -396,7 +419,7 @@ export default function AddressAutocompleteInput({
         </div>
       )}
 
-      {/* Compact Distance & Fee Bar */}
+      {/* Thanh hiển thị kết quả khoảng cách và phí giao hàng (cảnh báo nếu vượt quá 15km) */}
       {distanceInfo && !isCalculating && (
         <div
           className={`flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 px-3 py-2 rounded-[6px] text-[12px] border transition ${distanceInfo.isOutOfRange || distanceInfo.distanceKm > 15

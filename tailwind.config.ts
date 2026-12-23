@@ -1,6 +1,12 @@
+/**
+ * Tệp cấu hình Tailwind CSS cho hệ thống thiết kế (Design System) của NooNee Food.
+ * Định nghĩa phạm vi quét class, bảng màu thương hiệu (màu chủ đạo đỏ đô #A30029 và bảng màu Airtable),
+ * hệ thống bo góc (borderRadius), phông chữ (fontFamily) và khoảng cách chuẩn (spacing).
+ */
 import type { Config } from "tailwindcss";
 
 const config: Config = {
+  // Các thư mục chứa component, trang App Router và context để Tailwind quét và tạo CSS tương ứng
   content: [
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,11 +15,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // Màu nhấn thương hiệu NooNee Food cho nút CTA chính và trạng thái tương tác
         primary: {
           DEFAULT: "#A30029",
           hover: "#850021",
           active: "#6e001b",
         },
+        // Bộ token màu trung tính và màu nhấn theo phong cách hệ thống thiết kế Airtable
         airtable: {
           primary: "#181d26",
           primaryActive: "#0d1218",
@@ -41,7 +49,7 @@ const config: Config = {
           success: "#006400",
           successBorder: "#39bf45",
         },
-        // Preserve brand aliases for compatibility while redirecting to Airtable palette
+        // Giữ lại các alias màu 'brand' để tương thích ngược trong khi ánh xạ sang bảng màu Airtable
         brand: {
           50: "#f8fafc",
           100: "#f1f5f9",
@@ -55,6 +63,7 @@ const config: Config = {
           900: "#020304",
         }
       },
+      // Thang bo góc chuẩn dùng thống nhất cho thẻ món ăn, nút bấm và hộp thoại
       borderRadius: {
         xs: "2px",
         sm: "4px",
@@ -64,11 +73,13 @@ const config: Config = {
         "2xl": "14px",
         pill: "9999px",
       },
+      // Khai báo phông chữ liên kết với CSS variables được nạp từ layout chính
       fontFamily: {
         sans: ["var(--font-sans)", "Plus Jakarta Sans", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
         display: ["var(--font-sans)", "Plus Jakarta Sans", "sans-serif"],
         friem: ["var(--font-friem)", "Friem", "cursive", "sans-serif"],
       },
+      // Khoảng cách đệm chuẩn giữa các section lớn trên trang chủ
       spacing: {
         section: "96px",
       }

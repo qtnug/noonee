@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Trang Hồ sơ cá nhân & Thành viên (ProfilePage).
+ * Thuộc tính năng: Quản lý tài khoản, hạng thành viên, số dư Ví NooNee, kho voucher ưu đãi,
+ * danh sách món ăn yêu thích, đổi mật khẩu và cập nhật thông tin giao hàng mặc định (NooNee Food).
+ */
+
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -33,6 +39,10 @@ import { Product, Coupon } from '@/types';
 import ProductCard from '@/components/ProductCard';
 import AddressAutocompleteInput from '@/components/AddressAutocompleteInput';
 
+/**
+ * Component nội dung chính của trang hồ sơ cá nhân.
+ * Đọc query `?tab=` để mở đúng tab và đồng bộ dữ liệu thống kê chi tiêu, voucher, món yêu thích.
+ */
 function ProfileContent() {
   const searchParams = useSearchParams();
   const initialTab = searchParams.get('tab') || 'tier';
@@ -40,6 +50,7 @@ function ProfileContent() {
   const { user, login, getAuthHeader } = useAuth();
   const { favorites } = useFavorites();
 
+  // Trạng thái tab đang chọn, dữ liệu chi tiêu/hạng thành viên và số dư Ví NooNee
   const [activeTab, setActiveTab] = useState<'tier' | 'vouchers' | 'favorites' | 'password' | 'info'>('tier');
   const [profileData, setProfileData] = useState<{
     stats: { totalSpent: number; orderCount: number; completedCount: number };
@@ -47,19 +58,19 @@ function ProfileContent() {
   } | null>(null);
   const [walletBalance, setWalletBalance] = useState<number>(user?.walletBalance || 0);
 
-  // Vouchers for vouchers tab (STT 1)
+  // Dữ liệu và bộ lọc cho tab Kho Voucher ưu đãi
   const [allCoupons, setAllCoupons] = useState<Coupon[]>([]);
   const [voucherFilter, setVoucherFilter] = useState<string>('all');
   const [isLoadingCoupons, setIsLoadingCoupons] = useState(false);
 
-  // Products for favorites tab
+  // Danh sách toàn bộ món ăn để lọc ra các món yêu thích ở tab Món ăn yêu thích
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
 
-  // Form states
+  // Trạng thái hiển thị thông báo đã sao chép mã giảm giá
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  // Password change form
+  // Trạng thái biểu mẫu đổi mật khẩu
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -68,7 +79,7 @@ function ProfileContent() {
   const [passSuccess, setPassSuccess] = useState('');
   const [isChangingPass, setIsChangingPass] = useState(false);
 
-  // Info form
+  // Trạng thái biểu mẫu cập nhật thông tin cá nhân & địa chỉ giao hàng mặc định
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
@@ -76,13 +87,14 @@ function ProfileContent() {
   const [infoSuccess, setInfoSuccess] = useState('');
   const [isSavingInfo, setIsSavingInfo] = useState(false);
 
+  // Đồng bộ tab hiện tại nếu URL có tham số `?tab=` hợp lệ
   useEffect(() => {
     if (initialTab === 'vouchers' || initialTab === 'favorites' || initialTab === 'password' || initialTab === 'info') {
       setActiveTab(initialTab);
     }
   }, [initialTab]);
 
-  // Fetch all coupons when entering vouchers tab
+  // Tải toàn bộ danh sách mã giảm giá khi người dùng mở tab Kho Voucher (tải lười 1 lần)
   useEffect(() => {
     if (activeTab === 'vouchers' && allCoupons.length === 0) {
       setIsLoadingCoupons(true);
@@ -96,6 +108,7 @@ function ProfileContent() {
     }
   }, [activeTab, allCoupons.length]);
 
+  // Khi có thông tin người dùng, điền sẵn form cá nhân và gọi API lấy thống kê chi tiêu + số dư ví
   useEffect(() => {
     if (user) {
       setFullName(user.fullName || '');
@@ -123,7 +136,7 @@ function ProfileContent() {
     }
   }, [user]);
 
-  // Load products when favorites tab is clicked
+  // Tải danh sách món ăn khi mở tab Món ăn yêu thích (tải lười 1 lần)
   useEffect(() => {
     if (activeTab === 'favorites' && allProducts.length === 0) {
       setIsLoadingProducts(true);
@@ -137,12 +150,18 @@ function ProfileContent() {
     }
   }, [activeTab, allProducts.length]);
 
+  // Sao chép mã voucher vào clipboard và hiện trạng thái "Đã sao chép" trong 2.5 giây
   const handleCopyCode = (code: string) => {
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2500);
   };
 
+  /**
+   * Xử lý đổi mật khẩu tài khoản:
+   * - Kiểm tra đủ thông tin, độ dài tối thiểu 8 ký tự, đủ chữ hoa/thường/số/ký tự đặc biệt và khớp mật khẩu xác nhận.
+   * - Gửi yêu cầu POST tới `/api/user/change-password`.
+   */
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassError('');
@@ -158,6 +177,7 @@ function ProfileContent() {
       return;
     }
 
+    // Kiểm tra độ mạnh của mật khẩu mới theo quy chuẩn bảo mật
     const hasUpperCase = /[A-Z]/.test(newPassword);
     const hasLowerCase = /[a-z]/.test(newPassword);
     const hasNumbers = /\d/.test(newPassword);
@@ -203,6 +223,10 @@ function ProfileContent() {
     }
   };
 
+  /**
+   * Lưu cập nhật họ tên, số điện thoại và địa chỉ giao hàng mặc định lên máy chủ
+   * và đồng bộ lại thông tin người dùng vào AuthContext.
+   */
   const handleSaveInfo = async (e: React.FormEvent) => {
     e.preventDefault();
     setInfoError('');
@@ -230,7 +254,7 @@ function ProfileContent() {
         throw new Error(data.message || 'Cập nhật thất bại');
       }
 
-      // Update auth context
+      // Cập nhật lại thông tin user trong AuthContext sau khi lưu thành công
       login(data.user);
       setInfoSuccess('Đã lưu thông tin cá nhân thành công!');
       setTimeout(() => setInfoSuccess(''), 3000);
@@ -241,6 +265,7 @@ function ProfileContent() {
     }
   };
 
+  // Màn hình yêu cầu đăng nhập nếu khách chưa xác thực
   if (!user) {
     return (
       <div className="max-w-md mx-auto px-4 py-24 text-center space-y-5">
@@ -269,6 +294,7 @@ function ProfileContent() {
     );
   }
 
+  // Lấy thông tin hạng thành viên hiện tại (mặc định tính theo 0đ nếu chưa tải xong) và danh sách món yêu thích
   const tier = profileData?.tier || getMembershipTier(0);
   const stats = profileData?.stats || { totalSpent: 0, orderCount: 0, completedCount: 0 };
   const favoriteProductsList = allProducts.filter((p) => favorites.includes(p.id));
@@ -276,11 +302,11 @@ function ProfileContent() {
   return (
     <div className="bg-[#f8fafc] min-h-screen py-8 sm:py-12">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-        {/* Profile Card Header */}
+        {/* Thẻ đầu trang hồ sơ: ảnh đại diện chữ cái, tên, huy hiệu hạng, số dư ví và lối tắt đơn hàng */}
         <div className="bg-white rounded-[16px] border border-[#dddddd] p-6 sm:p-8 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div className="flex items-center gap-4">
-              {/* Circular Avatar Logo */}
+              {/* Ảnh đại diện hình tròn hiển thị chữ cái đầu của tên */}
               <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#A30029] text-white flex items-center justify-center text-2xl sm:text-3xl font-bold shadow-md shrink-0 border-2 border-white ring-2 ring-[#fecdd3]">
                 {user.fullName ? user.fullName.charAt(0).toUpperCase() : user.username.charAt(0).toUpperCase()}
               </div>
@@ -306,7 +332,7 @@ function ProfileContent() {
               </div>
             </div>
 
-            {/* Quick Actions */}
+            {/* Nút thao tác nhanh: số dư Ví NooNee và liên kết tới trang Đơn hàng */}
             <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
               <div className="flex items-center gap-1.5 h-10 px-3.5 rounded-[8px] bg-[#eff6ff] text-[#2563eb] border border-[#bfdbfe] text-[13px] font-semibold shadow-2xs">
                 <Wallet className="w-4 h-4 text-[#2563eb]" />
@@ -323,7 +349,7 @@ function ProfileContent() {
           </div>
         </div>
 
-        {/* Navigation Tabs */}
+        {/* Thanh điều hướng các tab chức năng của hồ sơ */}
         <div className="flex border-b border-[#dddddd] bg-white rounded-t-[12px] px-2 sm:px-6 overflow-x-auto gap-2">
           <button
             onClick={() => setActiveTab('tier')}
@@ -390,12 +416,12 @@ function ProfileContent() {
           </button>
         </div>
 
-        {/* TAB 1: MEMBERSHIP TIER & SPENDING STATS (STT 7) */}
+        {/* TAB 1: HẠNG THÀNH VIÊN & THỐNG KÊ CHI TIÊU */}
         {activeTab === 'tier' && (
           <div className="space-y-8">
-            {/* Compact Stat Cards Row */}
+            {/* Hàng 4 thẻ thống kê nhanh: Tổng chi tiêu, Hạng hiện tại, Số đơn, Số dư ví */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              {/* Card 1: Total Spent */}
+              {/* Thẻ 1: Tổng tiền đã chi tiêu */}
               <div className="bg-white rounded-[10px] p-3.5 sm:p-4 border border-[#dddddd] shadow-2xs space-y-1">
                 <div className="flex items-center justify-between text-[#9297a0]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider">Tổng tiền</span>
@@ -409,7 +435,7 @@ function ProfileContent() {
                 </p>
               </div>
 
-              {/* Card 2: Current Tier */}
+              {/* Thẻ 2: Hạng thành viên hiện tại */}
               <div className="bg-white rounded-[10px] p-3.5 sm:p-4 border border-[#dddddd] shadow-2xs space-y-1">
                 <div className="flex items-center justify-between text-[#9297a0]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider">Hạng thành viên</span>
@@ -423,7 +449,7 @@ function ProfileContent() {
                 </p>
               </div>
 
-              {/* Card 3: Orders Count */}
+              {/* Thẻ 3: Tổng số đơn hàng thành công */}
               <div className="bg-white rounded-[10px] p-3.5 sm:p-4 border border-[#dddddd] shadow-2xs space-y-1">
                 <div className="flex items-center justify-between text-[#9297a0]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider">Đơn hàng</span>
@@ -437,7 +463,7 @@ function ProfileContent() {
                 </p>
               </div>
 
-              {/* Card 4: Virtual Wallet */}
+              {/* Thẻ 4: Số dư Ví NooNee (tiền hoàn) */}
               <div className="bg-gradient-to-br from-white to-[#eff6ff] rounded-[10px] p-3.5 sm:p-4 border border-[#bfdbfe] shadow-2xs space-y-1">
                 <div className="flex items-center justify-between text-[#2563eb]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider">Số dư ví</span>
@@ -452,7 +478,7 @@ function ProfileContent() {
               </div>
             </div>
 
-            {/* Tier Progress Bar Card */}
+            {/* Thẻ hiển thị tiến trình thăng hạng thành viên */}
             <div className={`bg-gradient-to-r ${tier.bgGradient} bg-white rounded-[16px] p-6 sm:p-8 border shadow-xs space-y-6`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -475,7 +501,7 @@ function ProfileContent() {
                 )}
               </div>
 
-              {/* Progress Bar Visual */}
+              {/* Thanh tiến độ phần trăm chi tiêu lên hạng tiếp theo */}
               <div className="space-y-2">
                 <div className="w-full h-3.5 bg-gray-200 rounded-full overflow-hidden p-0.5">
                   <div
@@ -499,7 +525,7 @@ function ProfileContent() {
                 </h3>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                  {/* Highlight 1: Shipping Discount */}
+                  {/* Đặc quyền 1: Giảm phí giao hàng tự động */}
                   <div className="bg-white/90 rounded-[12px] p-4 border border-[#dddddd] shadow-2xs space-y-1.5">
                     <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
                       <Truck className="w-5 h-5" />
@@ -513,7 +539,7 @@ function ProfileContent() {
                     </p>
                   </div>
 
-                  {/* Highlight 2: Exclusive Vouchers */}
+                  {/* Đặc quyền 2: Kho voucher độc quyền theo hạng */}
                   <div className="bg-white/90 rounded-[12px] p-4 border border-[#dddddd] shadow-2xs space-y-1.5">
                     <div className="w-9 h-9 rounded-full bg-red-50 text-[#A30029] flex items-center justify-center font-bold">
                       <Ticket className="w-5 h-5" />
@@ -527,7 +553,7 @@ function ProfileContent() {
                     </p>
                   </div>
 
-                  {/* Highlight 3: Priority Service */}
+                  {/* Đặc quyền 3: Dịch vụ ưu tiên chuẩn bị đơn */}
                   <div className="bg-white/90 rounded-[12px] p-4 border border-[#dddddd] shadow-2xs space-y-1.5">
                     <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
                       <ShieldCheck className="w-5 h-5" />
@@ -544,7 +570,7 @@ function ProfileContent() {
               </div>
             </div>
 
-            {/* PREVIEW NEXT TIER (STT 7: Hiện rõ số lượng tiền được giảm và mã giảm giá nhận được khi lên hạng) */}
+            {/* Khối giới thiệu trước quyền lợi & mã giảm giá sẽ mở khóa ở hạng kế tiếp */}
             {tier.nextTier && (
               <div className="bg-gradient-to-br from-[#fff1f2] via-white to-[#fff9f9] rounded-[16px] p-6 sm:p-8 border-2 border-[#fecdd3] shadow-md space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#fecdd3] pb-4">
@@ -644,7 +670,7 @@ function ProfileContent() {
               </div>
             )}
 
-            {/* Exclusive Tier Vouchers Box */}
+            {/* Khối liệt kê các mã voucher độc quyền của hạng thành viên hiện tại */}
             <div className="bg-white rounded-[16px] p-6 sm:p-8 border border-[#dddddd] shadow-xs space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#dddddd] pb-4">
                 <div>
@@ -721,7 +747,7 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* TAB 2: KHO VOUCHER ƯU ĐÃI (STT 1 & 2 & 3) */}
+        {/* TAB 2: KHO VOUCHER ƯU ĐÃI */}
         {activeTab === 'vouchers' && (
           <div className="bg-white rounded-[16px] p-6 sm:p-8 border border-[#dddddd] shadow-xs space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#dddddd] pb-4">
@@ -744,7 +770,7 @@ function ProfileContent() {
               </Link>
             </div>
 
-            {/* Voucher Category Filter Chips */}
+            {/* Thanh chip lọc nhanh voucher theo nhóm đối tượng áp dụng */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {[
                 { id: 'all', label: 'Tất cả voucher' },
@@ -769,7 +795,7 @@ function ProfileContent() {
               ))}
             </div>
 
-            {/* Coupons List */}
+            {/* Danh sách thẻ voucher sau khi lọc */}
             {isLoadingCoupons ? (
               <div className="py-16 text-center text-gray-400 space-y-2">
                 <Loader2 className="w-6 h-6 animate-spin mx-auto text-[#A30029]" />
@@ -810,7 +836,7 @@ function ProfileContent() {
                           className="border border-[#dddddd] hover:border-[#fecdd3] bg-white rounded-[12px] p-4 flex flex-col justify-between space-y-3.5 shadow-2xs hover:shadow-md transition relative group"
                         >
                           <div className="space-y-2">
-                            {/* Badges */}
+                            {/* Các nhãn phân loại & điều kiện của mã giảm giá */}
                             <div className="flex items-center justify-between gap-1.5 flex-wrap">
                               <span className="text-[10px] font-bold uppercase tracking-wider text-[#A30029] bg-red-50 px-2 py-0.5 rounded border border-[#fecdd3]">
                                 {c.badge || 'Ưu đãi'}
@@ -832,7 +858,7 @@ function ProfileContent() {
                               )}
                             </div>
 
-                            {/* Title & Description */}
+                            {/* Tên và mô tả ngắn của mã giảm giá */}
                             <div>
                               <h4 className="font-bold text-[14px] text-[#181d26] group-hover:text-[#A30029] transition">
                                 {c.name}
@@ -842,7 +868,7 @@ function ProfileContent() {
                               </p>
                             </div>
 
-                            {/* Discount Value */}
+                            {/* Mức giảm giá và điều kiện đơn tối thiểu */}
                             <div className="pt-1 flex items-baseline gap-2">
                               <span className="text-xl font-extrabold text-[#A30029]">
                                 {c.discountType === 'percentage'
@@ -854,7 +880,7 @@ function ProfileContent() {
                               </span>
                             </div>
 
-                            {/* Expiry & Usage Limit (STT 2) */}
+                            {/* Hạn sử dụng và thanh tiến độ lượt đã sử dụng */}
                             <div className="pt-2 border-t border-[#f0f0f0] space-y-1.5 text-[11px] text-[#555a64]">
                               <div className="flex items-center justify-between">
                                 <span className="flex items-center gap-1 text-gray-500">
@@ -879,7 +905,7 @@ function ProfileContent() {
                             </div>
                           </div>
 
-                          {/* Code Bar & Action Buttons */}
+                          {/* Thanh hiển thị mã code, nút sao chép và nút dùng ngay */}
                           <div className="pt-2 border-t border-[#f0f0f0] flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1">
                               <span className="font-mono font-bold text-[12px] bg-[#f8fafc] text-[#181d26] px-2.5 py-1 rounded border border-[#dddddd]">
@@ -917,7 +943,7 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* TAB 3: FAVORITE DISHES */}
+        {/* TAB 3: DANH SÁCH MÓN ĂN YÊU THÍCH */}
         {activeTab === 'favorites' && (
           <div className="bg-white rounded-[16px] p-6 sm:p-8 border border-[#dddddd] shadow-xs space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-[#dddddd]">
@@ -971,7 +997,7 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* TAB 3: CHANGE PASSWORD */}
+        {/* TAB 4: ĐỔI MẬT KHẨU TÀI KHOẢN */}
         {activeTab === 'password' && (
           <div className="bg-white rounded-[16px] p-6 sm:p-8 border border-[#dddddd] shadow-xs max-w-xl mx-auto space-y-6">
             <div className="border-b border-[#dddddd] pb-4">
@@ -1068,7 +1094,7 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* TAB 4: PERSONAL INFORMATION */}
+        {/* TAB 5: CẬP NHẬT THÔNG TIN CÁ NHÂN & ĐỊA CHỈ GIAO HÀNG */}
         {activeTab === 'info' && (
           <div className="bg-white rounded-[16px] p-6 sm:p-8 border border-[#dddddd] shadow-xs max-w-xl mx-auto space-y-6">
             <div className="border-b border-[#dddddd] pb-4">
@@ -1169,6 +1195,10 @@ function ProfileContent() {
   );
 }
 
+/**
+ * Component trang `/profile` bọc `ProfileContent` trong `Suspense`
+ * để hỗ trợ đọc `useSearchParams` an toàn trong Next.js App Router.
+ */
 export default function ProfilePage() {
   return (
     <Suspense

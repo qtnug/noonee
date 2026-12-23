@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component hiển thị mã QR thanh toán chuyển khoản ngân hàng qua VietQR / SePay của NooNee Food.
+ * Hỗ trợ sao chép số tài khoản và nội dung chuyển khoản (mã đơn hàng), hiển thị trạng thái
+ * thanh toán thành công và cung cấp nút giả lập thanh toán Sandbox khi máy chủ bật chế độ thử nghiệm.
+ */
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
@@ -13,6 +19,7 @@ import {
 import { formatVND } from '@/lib/utils';
 import { getVietQRImageUrl } from '@/lib/sepay';
 
+/** Props cấu hình hiển thị mã thanh toán VietQR cho một đơn hàng. */
 interface VietQRCodeProps {
   orderCode: string;
   amount: number;
@@ -25,6 +32,9 @@ interface VietQRCodeProps {
   onPaymentSuccess?: () => void;
 }
 
+/**
+ * Khung thanh toán chuyển khoản VietQR kèm thông tin tài khoản nhận và tùy chọn giả lập Sandbox.
+ */
 export default function VietQRCode({
   orderCode,
   amount,
@@ -42,9 +52,12 @@ export default function VietQRCode({
   const [internalIsPaid, setInternalIsPaid] = useState(false);
   const [simulateError, setSimulateError] = useState('');
 
+  // Hợp nhất trạng thái đã thanh toán từ prop bên ngoài hoặc từ giả lập nội bộ
   const isPaymentDone = Boolean(isPaid || internalIsPaid);
+  // Kiểm tra cấu hình ngân hàng bắt buộc đã được thiết lập đầy đủ chưa
   const isBankConfigured = Boolean(bankName.trim() && accountNo.trim());
 
+  // Tạo URL ảnh QR VietQR kèm sẵn số tiền và nội dung chuyển khoản là mã đơn hàng
   const qrImageUrl = isBankConfigured
     ? getVietQRImageUrl({
         bankId: bankName,
@@ -55,6 +68,7 @@ export default function VietQRCode({
       })
     : '';
 
+  // Sao chép số tài khoản ngân hàng vào clipboard
   const handleCopyAcc = () => {
     if (!accountNo) return;
     navigator.clipboard.writeText(accountNo);
@@ -62,12 +76,14 @@ export default function VietQRCode({
     setTimeout(() => setCopiedAcc(false), 2000);
   };
 
+  // Sao chép nội dung chuyển khoản (mã đơn hàng) để khách dán khi chuyển tiền
   const handleCopyMemo = () => {
     navigator.clipboard.writeText(orderCode);
     setCopiedMemo(true);
     setTimeout(() => setCopiedMemo(false), 2000);
   };
 
+  // Gọi API giả lập webhook SePay để đánh dấu đơn đã thanh toán trong môi trường Sandbox
   const handleSimulatePayment = async () => {
     setIsSimulating(true);
     setSimulateError('');
@@ -97,6 +113,7 @@ export default function VietQRCode({
     }
   };
 
+  // Giao diện xác nhận khi đơn hàng đã thanh toán thành công
   if (isPaymentDone) {
     return (
       <div className="bg-white border border-[#dddddd] rounded-[10px] p-6 text-center space-y-3 shadow-xs">
@@ -132,7 +149,7 @@ export default function VietQRCode({
         </p>
       </div>
 
-      {/* QR Display */}
+      {/* Khu vực hiển thị ảnh mã QR hoặc trạng thái cấu hình ngân hàng */}
       {loadingConfig ? (
         <div className="flex flex-col items-center justify-center py-10 space-y-2 text-[#41454d]">
           <RefreshCw className="w-6 h-6 animate-spin text-[#A30029]" />
@@ -169,7 +186,7 @@ export default function VietQRCode({
             </div>
           </div>
 
-          {/* Banking Transfer Details */}
+          {/* Bảng thông tin chuyển khoản ngân hàng chi tiết */}
           <div className="bg-[#f8fafc] rounded-[10px] p-4 sm:p-5 border border-[#dddddd] space-y-3 text-[13px]">
             <div className="flex justify-between items-center py-1.5 border-b border-[#dddddd]">
               <span className="text-[#41454d]">Ngân hàng nhận:</span>
@@ -222,7 +239,7 @@ export default function VietQRCode({
             </div>
           </div>
 
-          {/* Real-time Checking Status */}
+          {/* Trạng thái kiểm tra giao dịch tự động theo thời gian thực */}
           <div className="flex items-center justify-center gap-2 text-[13px] text-[#41454d] pt-1">
             <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#A30029]" />
             <span>Hệ thống đang tự động kiểm tra giao dịch chuyển khoản...</span>
@@ -230,7 +247,7 @@ export default function VietQRCode({
         </>
       )}
 
-      {/* Testing Simulation Affordance - Shown only when server enables Sandbox simulation */}
+      {/* Nút giả lập thanh toán thử nghiệm - Chỉ hiển thị khi máy chủ bật chế độ Sandbox */}
       {simulationEnabled && (
         <div className="pt-2 border-t border-[#dddddd] flex flex-col items-center justify-center gap-2">
           <div className="flex items-center justify-center gap-2">

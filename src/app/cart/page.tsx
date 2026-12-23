@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Giỏ hàng (/cart)
+ * Thuộc tính năng Đặt món & Giỏ hàng của NooNee Food.
+ * Cho phép khách hàng xem lại các món ăn, topping đi kèm, ghi chú riêng từng món,
+ * tăng/giảm số lượng, xóa món hoặc xóa toàn bộ giỏ trước khi chuyển sang trang thanh toán.
+ */
+
 import React from 'react';
 import Link from 'next/link';
 import {
@@ -13,9 +20,16 @@ import {
 import { useCart } from '@/context/CartContext';
 import { formatVND } from '@/lib/utils';
 
+/**
+ * Component trang Giỏ hàng kết nối trực tiếp với CartContext.
+ * - Khi giỏ trống: hiển thị trạng thái trống kèm nút quay lại thực đơn (/menu).
+ * - Khi có món: hiển thị danh sách chi tiết từng món, khối tóm tắt đơn hàng và thanh đặt hàng cố định trên mobile.
+ */
 export default function CartPage() {
+  // Lấy danh sách món và các thao tác quản lý giỏ hàng từ CartContext
   const { cart, updateQuantity, removeFromCart, clearCart, totalPrice, totalItems } = useCart();
 
+  // Trạng thái hiển thị khi giỏ hàng chưa có sản phẩm nào
   if (cart.length === 0) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-24 text-center space-y-4">
@@ -42,7 +56,7 @@ export default function CartPage() {
   return (
     <div className="bg-[#FFFAF0] min-h-screen py-6 sm:py-10 pb-28 md:pb-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Header */}
+        {/* Tiêu đề trang và nút xóa toàn bộ giỏ hàng */}
         <div className="flex items-center justify-between pb-4 sm:pb-6 border-b border-[#dddddd]">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0f172a]">Giỏ hàng của bạn</h1>
@@ -59,7 +73,7 @@ export default function CartPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
-          {/* Items List */}
+          {/* Danh sách các món ăn hiện có trong giỏ */}
           <div className="lg:col-span-8 bg-white rounded-[10px] p-4 sm:p-6 border border-[#dddddd] space-y-4">
             <div className="divide-y divide-[#dddddd]">
               {cart.map((item) => (
@@ -76,7 +90,7 @@ export default function CartPage() {
                         {item.product.name}
                       </h3>
 
-                      {/* Selected Toppings */}
+                      {/* Danh sách topping đã chọn kèm theo món (nếu có) */}
                       {item.selectedToppings && item.selectedToppings.length > 0 && (
                         <div className="flex flex-wrap gap-1 text-[11px] sm:text-[12px] text-[#41454d]">
                           {item.selectedToppings.map((t) => (
@@ -90,13 +104,14 @@ export default function CartPage() {
                         </div>
                       )}
 
-                      {/* Item Note */}
+                      {/* Ghi chú riêng của khách cho món ăn (nếu có) */}
                       {item.note && (
                         <p className="text-[11px] sm:text-[12px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block italic line-clamp-1">
                           Ghi chú: &ldquo;{item.note}&rdquo;
                         </p>
                       )}
 
+                      {/* Đơn giá 1 phần (ưu tiên itemPrice đã bao gồm topping nếu có) */}
                       <p className="text-[13px] sm:text-[14px] font-bold text-[#A30029]">
                         {formatVND(item.itemPrice || item.product.price)}
                       </p>
@@ -104,7 +119,7 @@ export default function CartPage() {
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#dddddd]">
-                    {/* Quantity controls */}
+                    {/* Bộ nút tăng/giảm số lượng món */}
                     <div className="flex items-center border border-[#dddddd] rounded-[6px] bg-white h-8 px-1">
                       <button
                         onClick={() => updateQuantity(item.cartItemId, item.quantity - 1)}
@@ -131,6 +146,7 @@ export default function CartPage() {
                       <Trash2 className="w-4 h-4" />
                     </button>
 
+                    {/* Thành tiền của từng dòng món = đơn giá * số lượng */}
                     <div className="text-right shrink-0">
                       <span className="text-[14px] sm:text-[15px] font-bold text-[#181d26]">
                         {formatVND((item.itemPrice || item.product.price) * item.quantity)}
@@ -152,7 +168,7 @@ export default function CartPage() {
             </div>
           </div>
 
-          {/* Order Summary */}
+          {/* Khối tóm tắt đơn hàng và nút chuyển sang trang thanh toán */}
           <div className="lg:col-span-4 bg-[#fdf2f2]/40 rounded-[10px] p-4 sm:p-6 border border-[#fecdd3] space-y-4 sm:space-y-5">
             <h2 className="text-[15px] sm:text-[16px] font-semibold text-[#181d26] pb-3 border-b border-[#fecdd3]">
               Tóm tắt đơn hàng
@@ -183,7 +199,7 @@ export default function CartPage() {
           </div>
         </div>
 
-        {/* Mobile Sticky Checkout Bar */}
+        {/* Thanh đặt hàng cố định ở đáy màn hình dành riêng cho thiết bị di động */}
         <div className="fixed bottom-14 left-0 right-0 p-3 bg-white/95 backdrop-blur-md border-t border-[#dddddd] shadow-lg flex items-center justify-between gap-3 z-20 md:hidden">
           <div>
             <span className="text-[11px] text-[#9297a0] block">Tổng ({totalItems} món):</span>

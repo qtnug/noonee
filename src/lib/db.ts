@@ -1,3 +1,15 @@
+/**
+ * Tầng lõi truy xuất dữ liệu (Database Core) của hệ thống NooNee Food.
+ *
+ * Chức năng chính:
+ * - Quản lý kết nối SQL Server (ConnectionPool singleton, tự động retry khi lỗi kết nối tạm thời).
+ * - Tự động kiểm tra và đồng bộ schema/cột bảng (migration an toàn khi khởi động).
+ * - Cung cấp cơ chế dữ liệu dự phòng trong bộ nhớ (In-Memory Fallback) cho môi trường dev khi chưa cấu hình DB.
+ * - Quản lý bộ nhớ đệm (Cache TTL) cho danh mục và sản phẩm nhằm tối ưu hiệu năng đọc.
+ * - Cung cấp toàn bộ hàm CRUD & Transaction cho các phân hệ: Danh mục, Món ăn, Đơn hàng,
+ *   Ví ảo & Hủy/Hoàn tiền, Thống kê Admin, Người dùng & Phân quyền, Đánh giá, Chat CSKH,
+ *   Đặt đơn nhóm (Group Order), Mã giảm giá (Coupon), Giỏ hàng theo chi nhánh và Quản lý bàn tại quán.
+ */
 import sql from 'mssql';
 import bcrypt from 'bcryptjs';
 import { Category, Product, Order, User, UserRole, Review, SupportMessage, GroupOrder, GroupMember, GroupMemberItem, Coupon } from '@/types';
@@ -23,6 +35,10 @@ export {
   isTransientConnectionError,
 };
 
+/**
+ * Lỗi xác thực dữ liệu đầu vào khi xử lý đơn hàng (ví dụ: mã giảm giá không hợp lệ).
+ * Mặc định trả về HTTP status 400.
+ */
 export class OrderValidationError extends Error {
   status: number;
   constructor(message: string, status: number = 400) {
@@ -32,6 +48,11 @@ export class OrderValidationError extends Error {
   }
 }
 
+/**
+ * Lỗi xung đột trạng thái nghiệp vụ khi tạo hoặc xử lý đơn hàng
+ * (ví dụ: số dư ví không đủ, mã giảm giá hết lượt, đơn nhóm chưa khóa phòng).
+ * Mặc định trả về HTTP status 409.
+ */
 export class OrderConflictError extends Error {
   status: number;
   constructor(message: string, status: number = 409) {
@@ -41,6 +62,10 @@ export class OrderConflictError extends Error {
   }
 }
 
+/**
+ * Chuyển đổi dữ liệu toppings dạng chuỗi JSON hoặc mảng thô từ CSDL thành mảng an toàn.
+ * Trả về mảng rỗng nếu dữ liệu trống hoặc JSON bị lỗi định dạng.
+ */
 function parseToppingsField(raw: any): any[] {
   if (!raw) return [];
   try {
@@ -52,7 +77,7 @@ if (!isDatabaseConfigured()) {
   console.warn('⚠️ Database credentials not configured. Set SQLSERVER_USER, SQLSERVER_PASSWORD, SQLSERVER_DATABASE in .env.local');
 }
 
-// Global pool & schema singletons for Next.js hot reloading & multi-chunk isolation
+// Khai báo các biến singleton toàn cục (pool & cờ kiểm tra schema) để tái sử dụng qua hot-reload và tách chunk trong Next.js
 declare global {
   var _sqlPool: any;
   var _sqlPoolPromise: Promise<any> | null | undefined;
@@ -65,10 +90,19 @@ declare global {
   var _sqlDineInSchemaEnsured: boolean | undefined;
 }
 
+/**
+ * Kiểm tra hệ thống có bắt buộc dùng SQL Server hay không:
+ * - Bắt buộc nếu đã cấu hình thông tin kết nối DB hoặc đang chạy ở môi trường production.
+ */
 function mustUseDatabase(): boolean {
   return isDatabaseConfigured() || process.env.NODE_ENV === 'production';
 }
 
+/**
+ * Đảm bảo các cột và bảng bổ sung luôn tồn tại trong SQL Server (tự động migrate một lần).
+ * Bao gồm: cột toppings/prepTime/branchId, ví ảo Users, hoàn tiền & chi nhánh Orders,
+ * bảng GroupOrders, tách danh mục Bún mì/Phở, bảng RestaurantTables, AdminLogs và Combo ưu đãi.
+ */
 async function ensureSchemaColumns(pool: any) {
   if (!pool || globalThis._sqlSchemaEnsured) return;
   if (globalThis._sqlSchemaPromise) return globalThis._sqlSchemaPromise;
@@ -278,6 +312,10 @@ async function ensureSchemaColumns(pool: any) {
   return globalThis._sqlSchemaPromise;
 }
 
+/**
+ * Hủy tham chiếu và đóng ConnectionPool hiện tại khi kết nối bị lỗi hoặc ngắt quãng,
+ * giúp lần truy vấn kế tiếp tự khởi tạo lại pool mới.
+ */
 async function invalidateCloudPool(targetPool?: any): Promise<void> {
   const current = globalThis._sqlPool;
   if (targetPool && current && current !== targetPool) return;
@@ -288,11 +326,15 @@ async function invalidateCloudPool(targetPool?: any): Promise<void> {
     try {
       await toClose.close();
     } catch {
-      // ignore close error on stale pool
+      // Bỏ qua lỗi khi đóng pool cũ đã mất kết nối
     }
   }
 }
 
+/**
+ * Lấy SQL Server ConnectionPool đang hoạt động (singleton).
+ * Nếu chưa kết nối hoặc pool đã bị hủy sẽ tự động tạo kết nối mới và chạy kiểm tra schema bất đồng bộ.
+ */
 async function getCloudPool(): Promise<any> {
   const config = buildSqlPoolConfig();
   if (!config) {
@@ -303,7 +345,7 @@ async function getCloudPool(): Promise<any> {
     if (globalThis._sqlPool.connected && !globalThis._sqlPool.pool?.destroyed) {
       return globalThis._sqlPool;
     }
-    // Pool disconnected or destroyed: clean up stale references before reconnecting
+    // Pool đã ngắt kết nối hoặc bị hủy: xóa tham chiếu cũ trước khi kết nối lại
     globalThis._sqlPool = null;
     globalThis._sqlPoolPromise = null;
   }
@@ -320,7 +362,7 @@ async function getCloudPool(): Promise<any> {
         .connect()
         .then((connectedPool: any) => {
           globalThis._sqlPool = connectedPool;
-          // Run schema check non-blockingly so hot auth/health queries never stall on cold-start DDL
+          // Chạy kiểm tra schema không chặn luồng chính để các API auth/health không bị treo khi cold-start
           if (!globalThis._sqlSchemaEnsured) {
             void ensureSchemaColumns(connectedPool).catch(() => {});
           }
@@ -333,7 +375,7 @@ async function getCloudPool(): Promise<any> {
           try {
             await pool.close();
           } catch {
-            // ignore
+            // Bỏ qua lỗi đóng pool khi kết nối thất bại
           }
           return null;
         });
@@ -348,6 +390,10 @@ async function getCloudPool(): Promise<any> {
   return globalThis._sqlPoolPromise;
 }
 
+/**
+ * Thực thi thao tác truy vấn SQL Server kèm cơ chế tự động thử lại (retry + backoff)
+ * khi gặp lỗi kết nối tạm thời (mạng chập chờn, timeout pool).
+ */
 async function withCloudRetry<T>(
   operation: (pool: any) => Promise<T>,
   options: { maxRetries?: number; backoffMs?: number; throwIfUnavailable?: boolean } = {}
@@ -404,6 +450,10 @@ async function withCloudRetry<T>(
   return null;
 }
 
+/**
+ * Bọc `withCloudRetry` với chế độ bắt buộc có kết nối CSDL:
+ * nếu không kết nối được SQL Server sẽ ném ra `DatabaseUnavailableError`.
+ */
 async function withRequiredCloudPool<T>(
   operation: (pool: any) => Promise<T>,
   options: { maxRetries?: number; backoffMs?: number } = {}
@@ -418,6 +468,9 @@ async function withRequiredCloudPool<T>(
   })) as T;
 }
 
+/**
+ * Đảm bảo bảng `GroupOrders` và cột `branchId` đã tồn tại trước khi xử lý đặt đơn nhóm.
+ */
 async function ensureGroupSchema(pool: any): Promise<void> {
   if (!pool || globalThis._sqlSchemaEnsured || globalThis._sqlGroupSchemaEnsured) return;
   if (globalThis._sqlGroupSchemaPromise) return globalThis._sqlGroupSchemaPromise;
@@ -452,6 +505,10 @@ async function ensureGroupSchema(pool: any): Promise<void> {
   return globalThis._sqlGroupSchemaPromise;
 }
 
+/**
+ * Chạy danh sách các tác vụ bất đồng bộ theo từng nhóm giới hạn song song (concurrency),
+ * tránh làm quá tải kết nối SQL Server khi chạy nhiều câu truy vấn thống kê cùng lúc.
+ */
 async function runInBatches<T>(
   tasks: Array<() => Promise<T>>,
   concurrency: number = 3
@@ -465,7 +522,7 @@ async function runInBatches<T>(
   return results;
 }
 
-// In-memory fallback cache
+// Bộ nhớ đệm dự phòng (In-memory fallback) dùng khi môi trường dev chưa kết nối SQL Server
 let inMemoryCategories: Category[] = [
   { id: 6, name: 'Combo giá ưu đãi', slug: 'combo-gia-uu-dai', description: 'Combo tiết kiệm đến 20% so với gọi lẻ từng món', icon: '🎁' },
   { id: 1, name: 'Cơm', slug: 'com', description: 'Các món cơm tấm, cơm rang thơm ngon nóng hổi, chuẩn vị truyền thống', icon: 'Utensils' },
@@ -666,27 +723,33 @@ let inMemoryOrders: Order[] = [];
 
 let inMemoryUsers: User[] = [];
 
-// In-Memory Cache for ultra-fast reading (STT 5)
+// Bộ nhớ đệm (Cache) trong RAM giúp đọc danh mục và thực đơn siêu nhanh
 interface CacheEntry<T> {
   data: T;
   timestamp: number;
 }
 let categoriesCache: CacheEntry<Category[]> | null = null;
 let productsCache: CacheEntry<Product[]> | null = null;
-const CACHE_TTL_MS = 120000; // 2 minutes TTL for high performance DB caching
+const CACHE_TTL_MS = 120000; // Thời gian sống của cache: 2 phút để tối ưu hiệu năng truy vấn DB
 
+/** Xóa cache danh sách món ăn (gọi sau khi thêm/sửa/xóa món hoặc phát sinh đơn hàng mới). */
 export function invalidateProductsCache() {
   productsCache = null;
 }
 
+/** Xóa cache danh mục (gọi sau khi thêm/sửa/xóa danh mục). */
 export function invalidateCategoriesCache() {
   categoriesCache = null;
 }
 
 // ==========================================
-// PUBLIC DATABASE APIS (Cloud-First Architecture)
+// CÁC API CSDL CÔNG KHAI (Kiến trúc ưu tiên Cloud SQL Server)
 // ==========================================
 
+/**
+ * Lấy toàn bộ danh mục món ăn, ưu tiên đọc từ cache trong RAM (TTL 2 phút),
+ * sau đó truy vấn bảng Categories trên SQL Server hoặc fallback về in-memory.
+ */
 export async function getCategories(): Promise<Category[]> {
   const now = Date.now();
   if (categoriesCache && (now - categoriesCache.timestamp) < CACHE_TTL_MS) {
@@ -710,6 +773,9 @@ export async function getCategories(): Promise<Category[]> {
   return inMemoryCategories;
 }
 
+/**
+ * Tạo mới một danh mục món ăn vào bảng Categories và làm mới cache danh mục.
+ */
 export async function createCategory(data: { name: string; slug: string; description?: string; icon?: string }): Promise<Category> {
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
@@ -745,6 +811,9 @@ export async function createCategory(data: { name: string; slug: string; descrip
   return newCat;
 }
 
+/**
+ * Cập nhật thông tin danh mục theo ID; tự động làm mới cache sản phẩm nếu tên danh mục thay đổi.
+ */
 export async function updateCategory(id: number, data: { name?: string; slug?: string; description?: string; icon?: string }): Promise<boolean> {
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
@@ -802,6 +871,11 @@ export async function updateCategory(id: number, data: { name?: string; slug?: s
   return true;
 }
 
+/**
+ * Xóa danh mục theo ID trong transaction:
+ * - Gỡ liên kết `categoryId = NULL` cho các món thuộc danh mục đó trước để không bị lỗi khóa ngoại.
+ * - Xóa bản ghi danh mục và làm mới cả cache danh mục lẫn sản phẩm.
+ */
 export async function deleteCategory(id: number): Promise<boolean> {
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
@@ -831,7 +905,7 @@ export async function deleteCategory(id: number): Promise<boolean> {
         try {
           await tx.rollback();
         } catch {
-          // ignore rollback error
+          // Bỏ qua lỗi rollback khi transaction đã tự đóng
         }
         throw err;
       }
@@ -846,8 +920,13 @@ export async function deleteCategory(id: number): Promise<boolean> {
   return true;
 }
 
+/** Số lượng món nổi bật tối đa được gắn cờ "Bán chạy / Nổi bật" dựa trên lượt mua thực tế. */
 export const TOP_FEATURED_LIMIT = 8;
 
+/**
+ * Sắp xếp danh sách món ăn theo lượt bán thực tế (`soldCount`) giảm dần,
+ * sau đó theo điểm đánh giá (`rating`) và ID; gắn `isFeatured = true` cho tối đa TOP_FEATURED_LIMIT món có lượt bán > 0.
+ */
 function applyRealSalesRanking(items: Product[]): Product[] {
   const sorted = [...items].sort((a, b) => {
     const diff = (b.soldCount || 0) - (a.soldCount || 0);
@@ -870,6 +949,10 @@ function applyRealSalesRanking(items: Product[]): Product[] {
   });
 }
 
+/**
+ * Lấy toàn bộ danh sách món ăn (kèm tên danh mục và lượt bán thực tế từ OrderItems chưa hủy).
+ * Sử dụng cache RAM với TTL 2 phút để giảm tải truy vấn SQL Server.
+ */
 export async function getAllProductsCached(): Promise<Product[]> {
   const now = Date.now();
   if (productsCache && (now - productsCache.timestamp) < CACHE_TTL_MS) {
@@ -932,6 +1015,10 @@ export async function getAllProductsCached(): Promise<Product[]> {
   return rankedMem;
 }
 
+/**
+ * Lọc và phân trang danh sách món ăn theo chi nhánh, danh mục, trạng thái nổi bật hoặc từ khóa tìm kiếm.
+ * Quy tắc chi nhánh: món có `branchId = null` phục vụ cho tất cả các chi nhánh.
+ */
 export async function getProducts(options?: {
   categoryId?: number;
   search?: string;
@@ -943,7 +1030,7 @@ export async function getProducts(options?: {
   const allProducts = await getAllProductsCached();
   let result = [...allProducts];
 
-  // Branch filter: if a specific branchId (1 or 2) is chosen, include dishes available for that branch + dishes for all branches (branchId === null)
+  // Lọc theo chi nhánh: nếu chọn branchId cụ thể (1 hoặc 2), lấy các món của chi nhánh đó + món dùng chung toàn hệ thống (branchId === null)
   if (options?.branchId && options.branchId !== 'all') {
     const bId = Number(options.branchId);
     result = result.filter(p => p.branchId === null || p.branchId === undefined || p.branchId === bId);
@@ -970,11 +1057,13 @@ export async function getProducts(options?: {
   return result.slice((page - 1) * limit, page * limit);
 }
 
+/** Tìm thông tin chi tiết một món ăn theo ID từ danh sách cache. */
 export async function getProductById(id: number): Promise<Product | null> {
   const all = await getAllProductsCached();
   return all.find((p) => p.id === id) || null;
 }
 
+/** Tìm thông tin chi tiết một món ăn theo đường dẫn slug từ danh sách cache. */
 export async function getProductBySlug(slug: string): Promise<Product | null> {
   const all = await getAllProductsCached();
   const cached = all.find((p) => p.slug === slug);
@@ -982,6 +1071,9 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
   return null;
 }
 
+/**
+ * Thêm món ăn mới vào bảng Products và làm mới cache sản phẩm.
+ */
 export async function createProduct(data: Omit<Product, 'id'>): Promise<Product> {
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
@@ -1034,6 +1126,10 @@ export async function createProduct(data: Omit<Product, 'id'>): Promise<Product>
   return newProduct;
 }
 
+/**
+ * Cập nhật từng phần thông tin món ăn theo ID (chỉ cập nhật các trường được truyền vào)
+ * và làm mới cache sản phẩm khi có thay đổi.
+ */
 export async function updateProduct(id: number, data: Partial<Product>): Promise<boolean> {
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
@@ -1125,6 +1221,9 @@ export async function updateProduct(id: number, data: Partial<Product>): Promise
   return true;
 }
 
+/**
+ * Xóa món ăn theo ID khỏi bảng Products và làm mới cache sản phẩm.
+ */
 export async function deleteProduct(id: number): Promise<boolean> {
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
@@ -1147,6 +1246,14 @@ export async function deleteProduct(id: number): Promise<boolean> {
   return true;
 }
 
+/**
+ * Tạo đơn hàng mới trong một transaction nguyên tử (atomic):
+ * - Chuẩn hóa chi nhánh, khóa dòng tài khoản Users để trừ tiền ví ảo (nếu dùng ví).
+ * - Kiểm tra điều kiện & khóa dòng mã giảm giá (hiệu lực, lượt dùng, dùng 1 lần, khách mới) rồi tăng `usedCount`.
+ * - Lưu bản ghi vào `Orders`, chèn chi tiết món vào `OrderItems`.
+ * - Nếu là đơn nhóm (`groupCode`), chuyển trạng thái phòng sang `completed` và gắn `orderCode`.
+ * - Tự động rollback nếu bất kỳ bước nào thất bại và ném lỗi `OrderValidationError` / `OrderConflictError`.
+ */
 export async function createOrder(data: {
   orderCode: string;
   userId?: number | null;
@@ -1213,6 +1320,7 @@ export async function createOrder(data: {
     }))
   };
 
+  // Gom danh sách mã giảm giá duy nhất (mã giảm món + mã freeship) để kiểm tra và trừ lượt trong transaction
   const uniqueCoupons = Array.from(
     new Set(
       [data.couponCode, data.freeshipCouponCode]
@@ -1230,12 +1338,14 @@ export async function createOrder(data: {
       const transaction = new sql.Transaction(pool);
       await transaction.begin();
       try {
+        // Khóa bản ghi người dùng để đảm bảo trừ ví và kiểm tra mã 1 lần không bị race condition
         if (data.userId) {
           const lockUserReq = new sql.Request(transaction);
           lockUserReq.input('userId', sql.Int, data.userId);
           await lockUserReq.query(`SELECT id FROM Users WITH (UPDLOCK, HOLDLOCK) WHERE id = @userId`);
         }
 
+        // Trừ số dư ví ảo nếu khách có sử dụng tiền ví
         if (data.walletAmountUsed && data.walletAmountUsed > 0 && data.userId) {
           const wReq = new sql.Request(transaction);
           wReq.input('userId', sql.Int, data.userId);
@@ -1250,6 +1360,7 @@ export async function createOrder(data: {
           }
         }
 
+        // Kiểm tra tính hợp lệ và tăng lượt sử dụng cho từng mã coupon áp dụng
         for (const couponCode of uniqueCoupons) {
           const cLookup = new sql.Request(transaction);
           cLookup.input('couponCode', sql.NVarChar(50), couponCode);
@@ -1406,7 +1517,7 @@ export async function createOrder(data: {
         try {
           await transaction.rollback();
         } catch {
-          // ignore rollback error
+          // Bỏ qua lỗi rollback nếu transaction đã bị hủy trước đó
         }
         console.error('Error inserting order in cloud, transaction rolled back:', err);
         throw err;
@@ -1414,7 +1525,7 @@ export async function createOrder(data: {
     });
   }
 
-  // Non-DB dev mode in-memory validation & mutation
+  // Kiểm tra và cập nhật dữ liệu trong bộ nhớ (chế độ dev không có SQL Server)
   if (data.walletAmountUsed && data.walletAmountUsed > 0 && data.userId) {
     const u = inMemoryUsers.find((user) => user.id === data.userId);
     if (!u || (u.walletBalance || 0) < data.walletAmountUsed) {
@@ -1430,7 +1541,7 @@ export async function createOrder(data: {
           String(o.freeshipCouponCode || '').toUpperCase() === code)
     );
     if (alreadyUsed && data.userId) {
-      // Check if it was one-time or new-user in-memory; safe guard if previously used
+      // Bảo vệ trường hợp mã dành riêng cho khách hàng mới trong chế độ in-memory
       if (code === 'VIETQR20') {
         throw new OrderConflictError(`Mã "${code}" chỉ áp dụng cho đơn hàng đầu tiên của khách hàng mới`);
       }
@@ -1453,6 +1564,10 @@ export async function createOrder(data: {
   return newOrder;
 }
 
+/**
+ * Lấy chi tiết đơn hàng (kèm danh sách món `items`) theo mã đơn `orderCode`.
+ * Tự động chuẩn hóa ký tự `#` ở đầu mã đơn nếu có.
+ */
 export async function getOrderByCode(code: string): Promise<Order | null> {
   const cleanCode = code.trim().replace(/^#+/, '');
   if (mustUseDatabase()) {
@@ -1497,6 +1612,10 @@ export async function getOrderByCode(code: string): Promise<Order | null> {
   return inMemoryOrders.find((o) => o.orderCode === cleanCode) || null;
 }
 
+/**
+ * Lấy danh sách đơn hàng có lọc theo trạng thái, tìm kiếm, người dùng (bao gồm cả đơn nhóm đã tham gia),
+ * chi nhánh, hình thức đặt (`online`/`dinein`) và phân trang; tùy chọn lấy kèm danh sách món (`includeItems`).
+ */
 export async function getOrders(filter?: {
   status?: string;
   search?: string;
@@ -1635,6 +1754,10 @@ export async function getOrders(filter?: {
   return res.slice(offset, offset + limit);
 }
 
+/**
+ * Kiểm tra người dùng đã từng thanh toán thành công đơn đầu tiên qua VietQR (Sepay) hoặc dùng mã `VIETQR20` hay chưa
+ * (dùng để giới hạn ưu đãi dành riêng cho đơn VietQR đầu tiên của khách mới).
+ */
 export async function hasUserPaidFirstVietqr(userId: number): Promise<boolean> {
   if (!userId) return false;
   try {
@@ -1659,6 +1782,9 @@ export async function hasUserPaidFirstVietqr(userId: number): Promise<boolean> {
   );
 }
 
+/**
+ * Kiểm tra người dùng đã từng sử dụng mã giảm giá (hoặc mã freeship) này ở một đơn chưa bị hủy hay chưa.
+ */
 export async function hasUserUsedCoupon(userId: number, couponCode: string): Promise<boolean> {
   const cleanCode = (couponCode || '').trim().toUpperCase();
   if (!userId || !cleanCode) return false;
@@ -1693,6 +1819,10 @@ export async function hasUserUsedCoupon(userId: number, couponCode: string): Pro
   );
 }
 
+/**
+ * Đếm số đơn ăn tại bàn (`dinein`) đang chờ xử lý (`Pending`) và chưa thanh toán (`Unpaid`) của một bàn cụ thể
+ * nhằm chống spam tạo nhiều đơn chưa thanh toán liên tiếp từ QR tại bàn.
+ */
 export async function countPendingUnpaidDineInOrdersForTable(tableId: number): Promise<number> {
   if (!tableId) return 0;
   try {
@@ -1723,6 +1853,10 @@ export async function countPendingUnpaidDineInOrdersForTable(tableId: number): P
   ).length;
 }
 
+/**
+ * Cập nhật trạng thái đơn hàng (`status`), trạng thái thanh toán (`paymentStatus`) hoặc lý do hủy (`cancelReason`).
+ * Quy tắc nghiệp vụ: Không cho phép cập nhật đơn đã ở trạng thái `Completed`, và không đánh dấu `Paid` cho đơn đã `Cancelled`.
+ */
 export async function updateOrderStatus(
   orderCode: string,
   status?: string,
@@ -1787,7 +1921,8 @@ export async function updateOrderStatus(
 }
 
 /**
- * Atomically mark an order's paymentStatus as Paid without touching concurrent Orders.status transitions.
+ * Đánh dấu nguyên tử (atomic) trạng thái thanh toán của đơn hàng thành `Paid`
+ * mà không ghi đè hay ảnh hưởng tới các chuyển đổi `Orders.status` đang diễn ra đồng thời.
  */
 export async function markOrderPaid(orderCode: string): Promise<boolean> {
   const cleanCode = orderCode.trim().replace(/^#+/, '');
@@ -1820,9 +1955,12 @@ export async function markOrderPaid(orderCode: string): Promise<boolean> {
 }
 
 // ==========================================
-// USER VIRTUAL WALLET & ORDER CANCELLATION
+// VÍ ẢO NGƯỜI DÙNG & HỦY ĐƠN / HOÀN TIỀN
 // ==========================================
 
+/**
+ * Lấy số dư ví ảo hiện tại (`walletBalance`) của người dùng theo `userId`.
+ */
 export async function getUserWalletBalance(userId: number): Promise<number> {
   try {
     const pool = await getCloudPool();
@@ -1841,6 +1979,9 @@ export async function getUserWalletBalance(userId: number): Promise<number> {
   return u?.walletBalance || 0;
 }
 
+/**
+ * Cộng hoàn tiền vào ví ảo của người dùng (dùng khi hủy đơn đã thanh toán hoặc hoàn tiền thủ công).
+ */
 export async function refundToUserWallet(userId: number, amount: number): Promise<boolean> {
   if (amount <= 0) return true;
   try {
@@ -1872,6 +2013,13 @@ export async function refundToUserWallet(userId: number, amount: number): Promis
   return false;
 }
 
+/**
+ * Hủy đơn hàng trong một transaction nguyên tử (atomic):
+ * - Quy tắc phân quyền hủy: Khách hàng chỉ được hủy khi đơn đang ở trạng thái `Pending`;
+ *   Bếp/Admin (`allowProcessingCancel = true`) được hủy cả `Pending` và `Processing`.
+ * - Tự động hoàn trả vào ví ảo phần tiền đã thanh toán (`totalAmount` nếu `Paid`) + `walletAmountUsed`.
+ * - Tự động hoàn lại lượt sử dụng (`usedCount - 1`) cho mã giảm giá/freeship đã áp dụng.
+ */
 export async function cancelOrder(orderCode: string, cancelReason: string, allowProcessingCancel: boolean = false): Promise<{
   success: boolean;
   message: string;
@@ -1887,7 +2035,7 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
     return { success: false, message: 'Đơn hàng này đã bị hủy trước đó' };
   }
 
-  // Requirement STT 8 & 9: Khách chỉ hủy khi Pending; Bếp/Admin hủy được cả Pending và Processing
+  // Quy tắc nghiệp vụ: Khách chỉ hủy khi Pending; Bếp/Admin hủy được cả Pending và Processing
   if (!allowProcessingCancel && order.status !== 'Pending') {
     return { success: false, message: 'Đơn hàng đã được xác nhận vào bếp, không thể hủy!' };
   }
@@ -1895,7 +2043,7 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
     return { success: false, message: 'Đơn hàng đang giao hoặc đã hoàn thành, không thể hủy!' };
   }
 
-  // Claim cancellation, refund wallet, and restore coupon usage atomically.
+  // Chốt hủy đơn, hoàn tiền vào ví ảo và khôi phục lượt dùng coupon trong cùng 1 transaction.
   if (mustUseDatabase()) {
     return await withRequiredCloudPool(async (pool) => {
       await ensureDineInAndLogSchema();
@@ -1960,14 +2108,14 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
         try {
           await tx.rollback();
         } catch {
-          // ignore rollback error
+          // Bỏ qua lỗi rollback nếu transaction đã tự kết thúc
         }
         throw err;
       }
     });
   }
 
-  // Non-DB dev mode fallback
+  // Dự phòng chế độ in-memory khi không dùng SQL Server
   let refundAmount = 0;
   if (order.userId) {
     if (order.paymentStatus === 'Paid') {
@@ -1998,6 +2146,11 @@ export async function cancelOrder(orderCode: string, cancelReason: string, allow
   };
 }
 
+/**
+ * Tổng hợp số liệu thống kê cho trang quản trị Admin theo khoảng thời gian (`today`, `week`, `month`, `quarter`, `all`)
+ * và theo chi nhánh (`branchId`): doanh thu, số đơn theo trạng thái, top món bán chạy/bán chậm,
+ * biểu đồ doanh thu theo giờ/ngày, khách hàng thân thiết, đánh giá và phân bổ phương thức thanh toán.
+ */
 export async function getAdminStats(
   period: 'all' | 'today' | 'week' | 'month' | 'quarter' = 'all',
   branchId?: number | 'all'
@@ -2442,6 +2595,10 @@ export async function getAdminStats(
   };
 }
 
+/**
+ * Kiểm tra trạng thái kết nối thực tế tới SQL Server và thống kê nhanh số lượng danh mục, món ăn, đơn hàng.
+ * Nếu chưa cấu hình hoặc mất kết nối sẽ trả về trạng thái fallback tương ứng.
+ */
 export async function checkDatabaseHealth(): Promise<{
   connected: boolean;
   engine: string;
@@ -2504,9 +2661,13 @@ export async function checkDatabaseHealth(): Promise<{
 }
 
 // ==========================================
-// USER & AUTHENTICATION (Cloud SQL Server)
+// NGƯỜI DÙNG & XÁC THỰC (Cloud SQL Server)
 // ==========================================
 
+/**
+ * Chuẩn hóa dữ liệu một dòng bản ghi từ bảng `Users` về đúng kiểu `User`
+ * (ép kiểu `branchId`, mặc định `isActive = true`, `tokenVersion = 1`, `walletBalance` dạng số).
+ */
 function normalizeUserRow(row: any): User {
   return {
     ...row,
@@ -2517,6 +2678,9 @@ function normalizeUserRow(row: any): User {
   };
 }
 
+/**
+ * Tìm thông tin người dùng theo tên đăng nhập `username` (loại bỏ trường `password` để bảo mật).
+ */
 export async function getUserByUsername(username: string): Promise<User | null> {
   if (!isDatabaseConfigured()) {
     const u = inMemoryUsers.find((u) => u.username === username);
@@ -2548,6 +2712,9 @@ export async function getUserByUsername(username: string): Promise<User | null> 
   }
 }
 
+/**
+ * Tìm người dùng theo `username` bao gồm cả mật khẩu đã băm (`password`) — chỉ dùng nội bộ cho luồng đăng nhập/đổi mật khẩu.
+ */
 export async function getUserByUsernameWithPassword(username: string): Promise<User | null> {
   if (!isDatabaseConfigured()) {
     const u = inMemoryUsers.find((u) => u.username === username);
@@ -2578,6 +2745,9 @@ export async function getUserByUsernameWithPassword(username: string): Promise<U
   }
 }
 
+/**
+ * Tạo tài khoản người dùng mới (băm mật khẩu bằng bcrypt với cost 12, hỗ trợ gán vai trò & chi nhánh).
+ */
 export async function createUser(data: {
   username: string;
   password: string;
@@ -2639,6 +2809,9 @@ export async function createUser(data: {
   return newU;
 }
 
+/**
+ * Xác thực thông tin đăng nhập (`username`, `password`) bằng bcrypt; trả về thông tin người dùng không chứa `password` nếu hợp lệ.
+ */
 export async function verifyUserCredentials(username: string, password: string): Promise<User | null> {
   const user = await getUserByUsernameWithPassword(username);
   if (!user) return null;
@@ -2649,6 +2822,9 @@ export async function verifyUserCredentials(username: string, password: string):
   return null;
 }
 
+/**
+ * Lấy thông tin người dùng theo `userId` (không trả về trường `password`).
+ */
 export async function getUserById(userId: number): Promise<User | null> {
   if (!isDatabaseConfigured()) {
     const u = inMemoryUsers.find((u) => u.id === userId);
@@ -2680,6 +2856,9 @@ export async function getUserById(userId: number): Promise<User | null> {
   }
 }
 
+/**
+ * Lấy thông tin người dùng theo `userId` kèm mật khẩu đã băm — dùng cho kiểm tra mật khẩu hiện tại khi đổi mật khẩu.
+ */
 export async function getUserByIdWithPassword(userId: number): Promise<User | null> {
   if (!isDatabaseConfigured()) {
     const u = inMemoryUsers.find((u) => u.id === userId);
@@ -2710,6 +2889,10 @@ export async function getUserByIdWithPassword(userId: number): Promise<User | nu
   }
 }
 
+/**
+ * Tính tổng chi tiêu và số đơn hàng hợp lệ của người dùng (dùng để xếp hạng thành viên VIP/Loyalty),
+ * bao gồm cả đơn cá nhân lẫn phần chi tiêu riêng của thành viên khi tham gia đơn nhóm (`GroupOrders`).
+ */
 export async function getUserSpendingStats(userId: number): Promise<{
   totalSpent: number;
   orderCount: number;
@@ -2732,6 +2915,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
       const directOrderCount = Number(res.recordset?.[0]?.orderCount) || 0;
       const directCompletedCount = Number(res.recordset?.[0]?.completedCount) || 0;
 
+      // Cộng thêm phần chi tiêu của thành viên trong các đơn nhóm do người khác làm trưởng nhóm
       const gReq = pool.request();
       gReq.input('userId', sql.Int, userId);
       const gRes = await gReq.query(`
@@ -2762,7 +2946,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
             groupSpent += Math.max(0, memSubtotal - memDiscount);
           }
         } catch {
-          // ignore malformed membersData
+          // Bỏ qua nếu dữ liệu membersData bị sai định dạng JSON
         }
       }
 
@@ -2774,7 +2958,7 @@ export async function getUserSpendingStats(userId: number): Promise<{
     });
   }
 
-  // Non-DB dev mode in-memory fallback
+  // Dự phòng in-memory khi môi trường dev không kết nối DB
   const userOrders = inMemoryOrders.filter((o) => o.userId === userId);
   const completed = userOrders.filter(
     (o) => o.status !== 'Cancelled' && (o.paymentStatus === 'Paid' || o.status === 'Completed')
@@ -2816,6 +3000,10 @@ export async function getUserSpendingStats(userId: number): Promise<{
   };
 }
 
+/**
+ * Đổi mật khẩu người dùng sau khi xác thực mật khẩu hiện tại, đồng thời tăng `tokenVersion`
+ * để vô hiệu hóa các phiên đăng nhập (JWT) cũ trên thiết bị khác.
+ */
 export async function updateUserPassword(
   userId: number,
   currentPass: string,
@@ -2850,7 +3038,7 @@ export async function updateUserPassword(
     }
   }
 
-  // Update in-memory fallback (only when SQL Server is not configured)
+  // Cập nhật dữ liệu dự phòng trong bộ nhớ (chỉ khi chưa cấu hình SQL Server)
   const inMem = inMemoryUsers.find((u) => u.id === userId);
   if (inMem) {
     (inMem as any).password = await bcrypt.hash(newPass, 12);
@@ -2860,6 +3048,9 @@ export async function updateUserPassword(
   return { success: true, message: 'Đổi mật khẩu thành công!' };
 }
 
+/**
+ * Tăng `tokenVersion` của người dùng thêm 1 để thu hồi toàn bộ token đăng nhập hiện hành (ví dụ: đăng xuất mọi thiết bị).
+ */
 export async function incrementUserTokenVersion(userId: number): Promise<void> {
   try {
     const pool = await getCloudPool();
@@ -2877,6 +3068,10 @@ export async function incrementUserTokenVersion(userId: number): Promise<void> {
   }
 }
 
+/**
+ * Cập nhật thông tin hồ sơ cá nhân của người dùng (`fullName`, `phone`, `address`).
+ * Bỏ qua các trường truyền rỗng để tránh ghi đè mất dữ liệu cũ.
+ */
 export async function updateUserProfile(
   userId: number,
   data: { fullName?: string; phone?: string; address?: string }
@@ -2922,6 +3117,9 @@ export async function updateUserProfile(
   }
 }
 
+/**
+ * Lấy danh sách tài khoản nội bộ (`admin`, `manager`, `staff`), sắp xếp theo thứ tự cấp bậc quyền hạn.
+ */
 export async function getInternalUsers(): Promise<User[]> {
   try {
     const pool = await getCloudPool();
@@ -2954,6 +3152,10 @@ export async function getInternalUsers(): Promise<User[]> {
     });
 }
 
+/**
+ * Cập nhật thông tin, vai trò, chi nhánh hoặc trạng thái khóa/mở của tài khoản nội bộ.
+ * Tự động tăng `tokenVersion` nếu đổi mật khẩu, thay đổi vai trò hoặc vô hiệu hóa tài khoản (`isActive = false`).
+ */
 export async function updateInternalUser(
   userId: number,
   data: {
@@ -3046,6 +3248,10 @@ export async function updateInternalUser(
   return null;
 }
 
+/**
+ * Xóa tài khoản nhân viên (`staff`, `manager`) — gỡ tham chiếu `userId`/`hostUserId` ở các bảng liên quan
+ * để giữ nguyên lịch sử đơn hàng, tin nhắn hỗ trợ và đánh giá trước khi xóa bản ghi User.
+ */
 export async function deleteInternalUser(userId: number): Promise<boolean> {
   try {
     const pool = await getCloudPool();
@@ -3077,9 +3283,12 @@ export async function deleteInternalUser(userId: number): Promise<boolean> {
 }
 
 // ==========================================
-// REVIEWS & RATINGS (Cloud SQL Server)
+// ĐÁNH GIÁ & XẾP HẠNG MÓN ĂN (Cloud SQL Server)
 // ==========================================
 
+/**
+ * Lấy danh sách đánh giá của một món ăn theo `productId` (mới nhất lên đầu).
+ */
 export async function getReviewsByProduct(productId: number): Promise<Review[]> {
   try {
     const pool = await getCloudPool();
@@ -3100,6 +3309,10 @@ export async function getReviewsByProduct(productId: number): Promise<Review[]> 
   return [];
 }
 
+/**
+ * Kiểm tra người dùng (hoặc mã đơn hàng khách vãng lai) đã mua món ăn `productId` trong một đơn `Completed` hay chưa,
+ * đảm bảo chỉ người đã thưởng thức món mới được phép gửi đánh giá.
+ */
 export async function hasUserOrderedProduct(
   productId: number,
   userId?: number | null,
@@ -3142,6 +3355,9 @@ export async function hasUserOrderedProduct(
   return inMemoryOrders.some((o) => canUserReviewOrder(o, productId, userId, orderCode));
 }
 
+/**
+ * Lấy đánh giá hiện có của người dùng (hoặc theo `orderCode`) đối với một món ăn cụ thể.
+ */
 export async function getUserReview(
   productId: number,
   userId?: number | null,
@@ -3182,6 +3398,9 @@ export async function getUserReview(
   return null;
 }
 
+/**
+ * Tạo mới hoặc cập nhật đánh giá món ăn (`upsert`), đồng thời tính lại điểm trung bình `rating` của món trong bảng `Products`.
+ */
 export async function upsertReview(data: {
   productId: number;
   userId?: number | null;
@@ -3256,9 +3475,10 @@ export async function upsertReview(data: {
 }
 
 // ==========================================
-// SUPPORT & COMPLAINTS CHAT (Cloud SQL Server)
+// HỖ TRỢ TRỰC TUYẾN & KHIẾU NẠI (Cloud SQL Server)
 // ==========================================
 
+// Dữ liệu tin nhắn CSKH mẫu dự phòng trong bộ nhớ (chỉ dùng khi dev không kết nối DB)
 let inMemorySupportMessages: SupportMessage[] = [
   {
     id: 1,
@@ -3273,6 +3493,9 @@ let inMemorySupportMessages: SupportMessage[] = [
   }
 ];
 
+/**
+ * Lấy danh sách tin nhắn hỗ trợ/khiếu nại theo mã đơn hàng (`GENERAL` cho kênh chung) hoặc theo `userId`.
+ */
 export async function getSupportMessages(options?: { orderCode?: string; userId?: number }): Promise<SupportMessage[]> {
   try {
     const pool = await getCloudPool();
@@ -3305,7 +3528,7 @@ export async function getSupportMessages(options?: { orderCode?: string; userId?
   }
   if (process.env.NODE_ENV === 'production') throw new Error('Database unavailable for support messages');
 
-  // Robust In-memory fallback
+  // Dự phòng in-memory cho môi trường phát triển
   let list = [...inMemorySupportMessages];
   if (options?.orderCode) {
     if (options.orderCode === 'GENERAL') {
@@ -3320,6 +3543,9 @@ export async function getSupportMessages(options?: { orderCode?: string; userId?
   return list;
 }
 
+/**
+ * Lưu tin nhắn mới vào cuộc hội thoại hỗ trợ/khiếu nại (`SupportMessages`).
+ */
 export async function createSupportMessage(data: {
   orderCode?: string | null;
   userId?: number | null;
@@ -3373,11 +3599,14 @@ export async function createSupportMessage(data: {
 }
 
 // ==========================================
-// GROUP ORDERS (ĐẶT ĐƠN NHÓM)
+// ĐẶT ĐƠN NHÓM (Group Orders)
 // ==========================================
 
 let inMemoryGroupOrders: GroupOrder[] = [];
 
+/**
+ * Khởi tạo phòng đặt đơn nhóm mới với mã mời ngẫu nhiên, gắn trưởng nhóm (Host) làm thành viên đầu tiên.
+ */
 export async function createGroupOrder(data: {
   hostName: string;
   hostUserId?: number | null;
@@ -3435,6 +3664,9 @@ export async function createGroupOrder(data: {
   return enriched;
 }
 
+/**
+ * Lấy thông tin phòng đặt đơn nhóm theo mã phòng `code` và tính toán lại các chỉ số thống kê (số người, tổng món, giảm giá nhóm).
+ */
 export async function getGroupOrderByCode(code: string): Promise<GroupOrder | null> {
   const cleanCode = (code || '').trim().toUpperCase();
   if (mustUseDatabase()) {
@@ -3481,6 +3713,9 @@ export async function getGroupOrderByCode(code: string): Promise<GroupOrder | nu
   return inMem ? computeGroupOrderStats(inMem) : null;
 }
 
+/**
+ * Lưu danh sách thành viên (và tùy chọn trạng thái phòng / mã đơn liên kết) của đơn nhóm vào CSDL.
+ */
 export async function saveGroupOrderMembers(
   code: string,
   members: GroupMember[],
@@ -3527,6 +3762,7 @@ export async function saveGroupOrderMembers(
   return true;
 }
 
+/** Kết quả trả về nội bộ từ hàm `mutator` khi cập nhật đơn nhóm nguyên tử. */
 type GroupMutationResult<T> = {
   ok: boolean;
   save?: boolean;
@@ -3535,6 +3771,7 @@ type GroupMutationResult<T> = {
   payload: T;
 };
 
+/** Kết quả chuẩn hóa trả về cho API route khi thao tác trên phòng đơn nhóm. */
 type GroupActionResult = {
   success: boolean;
   notFound?: boolean;
@@ -3544,6 +3781,10 @@ type GroupActionResult = {
   member?: GroupMember;
 };
 
+/**
+ * Thực thi thao tác đọc-sửa-ghi đơn nhóm theo cơ chế nguyên tử (atomic) với khóa `UPDLOCK, HOLDLOCK` trên SQL Server,
+ * ngăn ngừa mất dữ liệu khi nhiều thành viên trong nhóm cùng chọn/xóa món đồng thời.
+ */
 async function mutateGroupOrderAtomic<T>(
   code: string,
   mutator: (group: GroupOrder | null) => GroupMutationResult<T>
@@ -3622,14 +3863,14 @@ async function mutateGroupOrderAtomic<T>(
         try {
           await tx.rollback();
         } catch {
-          // ignore rollback error
+          // Bỏ qua lỗi rollback nếu transaction đã tự đóng
         }
         throw err;
       }
     });
   }
 
-  // Non-DB dev mode
+  // Chế độ dev không dùng DB: sao chép dữ liệu phòng tạm trong bộ nhớ để thực thi mutator an toàn
   const existing = inMemoryGroupOrders.find((g) => g.code === cleanCode) || null;
   const workingCopy: GroupOrder | null = existing
     ? {
@@ -3654,6 +3895,10 @@ async function mutateGroupOrderAtomic<T>(
   return mutation.payload;
 }
 
+/**
+ * Cho phép người dùng tham gia (hoặc cập nhật tên khi vào lại) một phòng đơn nhóm đang ở trạng thái `active`.
+ * Giới hạn tối đa `MAX_GROUP_MEMBERS` thành viên và bảo vệ chống chiếm quyền thành viên của `userId` khác.
+ */
 export async function joinGroupOrder(
   code: string,
   memberName: string,
@@ -3673,7 +3918,7 @@ export async function joinGroupOrder(
       return { ok: false, payload: { success: false, status: 400, message: 'Vui lòng nhập tên của bạn' } };
     }
 
-    // Match by authenticated userId first, or by unclaimed memberId (never hijack another userId)
+    // Ưu tiên khớp theo userId đã đăng nhập, hoặc theo memberId chưa gắn tài khoản (tuyệt đối không ghi đè thành viên thuộc userId khác)
     let existingMember = group.members.find((m) => Boolean(userId && m.userId === userId));
     if (!existingMember && memberId) {
       existingMember = group.members.find((m) => m.id === memberId && !m.userId);
@@ -3711,6 +3956,10 @@ export async function joinGroupOrder(
   });
 }
 
+/**
+ * Thêm, xóa hoặc cập nhật số lượng món của một thành viên trong phòng đơn nhóm (`active`).
+ * Phân quyền: chỉ chính thành viên đó hoặc Trưởng nhóm (Host) mới được chỉnh sửa phần món.
+ */
 export async function updateGroupMemberItem(
   code: string,
   memberId: string,
@@ -3735,7 +3984,7 @@ export async function updateGroupMemberItem(
       return { ok: false, payload: { success: false, status: 409, message: 'Nhóm đang bị khóa hoặc đã hoàn tất, không thể chỉnh sửa món' } };
     }
 
-    // Authorization check: Only the member themselves or the Host can modify items
+    // Kiểm tra phân quyền: Chỉ chính thành viên đó hoặc Trưởng nhóm (Host) mới được sửa món
     if (requesterMemberId && requesterMemberId !== memberId) {
       const requester = group.members.find(m => m.id === requesterMemberId);
       if (!requester?.isHost) {
@@ -3826,6 +4075,10 @@ export async function updateGroupMemberItem(
   });
 }
 
+/**
+ * Xóa một thành viên (không phải Trưởng nhóm) khỏi phòng đơn nhóm đang hoạt động;
+ * chỉ chính thành viên đó tự rời phòng hoặc Trưởng nhóm mới có quyền xóa.
+ */
 export async function removeGroupMember(
   code: string,
   memberIdToRemove: string,
@@ -3853,6 +4106,10 @@ export async function removeGroupMember(
   });
 }
 
+/**
+ * Khóa phòng đơn nhóm (`active` -> `locked`) để Trưởng nhóm tiến hành thanh toán.
+ * Yêu cầu tối thiểu `MIN_GROUP_MEMBERS` thành viên và tổng số lượng món > 0.
+ */
 export async function lockGroupOrder(
   code: string,
   requesterMemberId?: string,
@@ -3892,6 +4149,9 @@ export async function lockGroupOrder(
   });
 }
 
+/**
+ * Mở khóa lại phòng đơn nhóm (`locked` -> `active`) cho phép thành viên tiếp tục chỉnh sửa món (chỉ Trưởng nhóm thực hiện).
+ */
 export async function unlockGroupOrder(
   code: string,
   requesterMemberId?: string,
@@ -3922,6 +4182,9 @@ export async function unlockGroupOrder(
   });
 }
 
+/**
+ * Đánh dấu đơn nhóm đã hoàn tất thanh toán (`completed`) và gắn mã đơn hàng chính thức `orderCode`.
+ */
 export async function completeGroupOrder(code: string, orderCode: string): Promise<boolean> {
   return await mutateGroupOrderAtomic(code, (group) => {
     if (!group) return { ok: false, payload: false };
@@ -3932,9 +4195,12 @@ export async function completeGroupOrder(code: string, orderCode: string): Promi
 }
 
 // ==========================================
-// VOUCHERS / COUPONS DATABASE APIS (Database Only)
+// API QUẢN LÝ MÃ GIẢM GIÁ / VOUCHER (Chỉ dùng CSDL)
 // ==========================================
 
+/**
+ * Lấy danh sách mã giảm giá / freeship từ bảng `Coupons`, hỗ trợ lọc theo trạng thái hoạt động và loại mã.
+ */
 export async function getCoupons(options?: { activeOnly?: boolean; type?: string }): Promise<Coupon[]> {
   const pool = await getCloudPool();
   if (!pool) {
@@ -3990,6 +4256,9 @@ export async function getCoupons(options?: { activeOnly?: boolean; type?: string
   return [];
 }
 
+/**
+ * Tìm thông tin chi tiết một mã giảm giá theo `code` (không phân biệt hoa thường).
+ */
 export async function getCouponByCode(code: string): Promise<Coupon | null> {
   const clean = (code || '').trim().toUpperCase();
   if (!clean) return null;
@@ -4040,6 +4309,9 @@ export async function getCouponByCode(code: string): Promise<Coupon | null> {
   );
 }
 
+/**
+ * Tạo mới hoặc cập nhật (upsert) một mã giảm giá/freeship trong bảng `Coupons`.
+ */
 export async function createCoupon(data: Coupon): Promise<Coupon> {
   const cleanCode = data.code.trim().toUpperCase();
 
@@ -4140,6 +4412,9 @@ export async function createCoupon(data: Coupon): Promise<Coupon> {
   throw new Error('Không thể lưu mã giảm giá vào cơ sở dữ liệu');
 }
 
+/**
+ * Xóa vĩnh viễn mã giảm giá khỏi bảng `Coupons` theo mã `code`.
+ */
 export async function deleteCoupon(code: string): Promise<boolean> {
   const clean = code.trim().toUpperCase();
   try {
@@ -4161,6 +4436,9 @@ export async function deleteCoupon(code: string): Promise<boolean> {
 // Mỗi cặp (userId, branchId) sở hữu 1 giỏ hàng tách biệt trong bảng Cart.
 // ============================================================================
 
+/**
+ * Cấu trúc một dòng sản phẩm lưu trong giỏ hàng của người dùng tại SQL Server / bộ nhớ tạm.
+ */
 export interface StoredCartItem {
   cartItemId: string;
   productId: number;
@@ -4169,9 +4447,12 @@ export interface StoredCartItem {
   note: string;
 }
 
-// Fallback khi không kết nối được SQL Server (key = `${userId}_${branchId}`)
+// Bộ nhớ đệm dự phòng khi không kết nối được SQL Server (key = `${userId}_${branchId}`)
 const inMemoryCarts = new Map<string, StoredCartItem[]>();
 
+/**
+ * Đảm bảo cặp bảng `Cart` và `CartItems` (cùng khóa duy nhất theo `userId + branchId`) tồn tại trên SQL Server.
+ */
 async function ensureCartTables(pool: any): Promise<void> {
   if (!pool) return;
   if (globalThis._sqlCartTablesPromise) return globalThis._sqlCartTablesPromise;
@@ -4321,7 +4602,7 @@ export async function replaceUserCartItems(
       try {
         await transaction.rollback();
       } catch {
-        // ignore rollback errors
+        // Bỏ qua lỗi rollback khi transaction đã kết thúc
       }
       throw err;
     }
@@ -4329,12 +4610,13 @@ export async function replaceUserCartItems(
 }
 
 // ==========================================
-// DINE-IN TABLES, ADMIN LOGS & COMBO CATEGORY
+// BÀN ĂN TẠI QUÁN (DINE-IN), NHẬT KÝ ADMIN & DANH MỤC COMBO
 // ==========================================
 
 import type { RestaurantTable, AdminLog } from '@/types';
 import crypto from 'crypto';
 
+// Danh sách bàn ăn và nhật ký thao tác dự phòng trong bộ nhớ khi chưa kết nối SQL Server
 const inMemoryTables: RestaurantTable[] = [
   { id: 1, branchId: 1, tableNumber: 'B01', tableName: 'Bàn 01 - Tầng 1', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
   { id: 2, branchId: 1, tableNumber: 'B02', tableName: 'Bàn 02 - Tầng 1', capacity: 4, qrToken: crypto.randomBytes(16).toString('hex'), isActive: true },
@@ -4342,6 +4624,10 @@ const inMemoryTables: RestaurantTable[] = [
 ];
 const inMemoryAdminLogs: AdminLog[] = [];
 
+/**
+ * Đảm bảo bảng `RestaurantTables`, `AdminLogs` và các cột đặt bàn tại quán (`orderType`, `tableId`, `tableName`, `freeshipCouponCode`)
+ * tồn tại trong bảng `Orders` trên SQL Server.
+ */
 export async function ensureDineInAndLogSchema(): Promise<void> {
   if (globalThis._sqlDineInSchemaEnsured) return;
   if (globalThis._sqlDineInSchemaPromise) return globalThis._sqlDineInSchemaPromise;
@@ -4398,6 +4684,9 @@ export async function ensureDineInAndLogSchema(): Promise<void> {
   return globalThis._sqlDineInSchemaPromise;
 }
 
+/**
+ * Ghi nhật ký thao tác quản trị (Admin/Manager/Staff) vào bộ nhớ tạm và bảng `AdminLogs` để phục vụ kiểm tra lịch sử (audit).
+ */
 export async function logAdminAction(entry: Omit<AdminLog, 'id' | 'createdAt'>): Promise<void> {
   const local: AdminLog = {
     id: inMemoryAdminLogs.length + 1,
@@ -4429,6 +4718,9 @@ export async function logAdminAction(entry: Omit<AdminLog, 'id' | 'createdAt'>):
   }
 }
 
+/**
+ * Lấy danh sách nhật ký thao tác quản trị gần nhất (có thể lọc theo chi nhánh `branchId`).
+ */
 export async function getAdminLogs(branchId?: number | null, limit = 150): Promise<AdminLog[]> {
   try {
     await ensureDineInAndLogSchema();
@@ -4458,6 +4750,9 @@ export async function getAdminLogs(branchId?: number | null, limit = 150): Promi
   return branchId ? inMemoryAdminLogs.filter((l) => !l.branchId || l.branchId === branchId).slice(0, limit) : inMemoryAdminLogs.slice(0, limit);
 }
 
+/**
+ * Lấy danh sách bàn ăn tại quán (có thể lọc theo chi nhánh `branchId`).
+ */
 export async function getTables(branchId?: number | null): Promise<RestaurantTable[]> {
   try {
     await ensureDineInAndLogSchema();
@@ -4487,16 +4782,23 @@ export async function getTables(branchId?: number | null): Promise<RestaurantTab
   return branchId ? inMemoryTables.filter((t) => t.branchId === branchId) : inMemoryTables;
 }
 
+/** Lấy thông tin một bàn ăn theo `id`. */
 export async function getTableById(id: number): Promise<RestaurantTable | null> {
   const all = await getTables(null);
   return all.find((t) => t.id === id) || null;
 }
 
+/**
+ * Xác thực và tìm bàn ăn đang hoạt động theo `branchId`, số bàn `tableNumber` và mã bảo mật `qrToken` (khi khách quét QR tại bàn).
+ */
 export async function getTableByParams(branchId: number, tableNumber: string, token?: string | null): Promise<RestaurantTable | null> {
   const all = await getTables(branchId);
   return matchActiveTableByQr(all, branchId, tableNumber, token);
 }
 
+/**
+ * Tạo mới một bàn ăn tại chi nhánh (kiểm tra trùng `tableNumber` trong cùng chi nhánh và sinh ngẫu nhiên `qrToken`).
+ */
 export async function createTable(data: { branchId: number; tableNumber: string; tableName: string; capacity?: number }): Promise<RestaurantTable> {
   const cleanNum = data.tableNumber.trim().toUpperCase();
   const existing = await getTables(data.branchId);
@@ -4539,6 +4841,9 @@ export async function createTable(data: { branchId: number; tableNumber: string;
   return item;
 }
 
+/**
+ * Cập nhật thông tin bàn ăn (tên bàn, số bàn, sức chứa, trạng thái hoạt động hoặc tạo lại mã QR mới nếu `regenerateQr = true`).
+ */
 export async function updateTable(
   id: number,
   data: Partial<{ branchId: number; tableNumber: string; tableName: string; capacity: number; isActive: boolean; regenerateQr: boolean }>
@@ -4590,6 +4895,9 @@ export async function updateTable(
   return false;
 }
 
+/**
+ * Xóa một bàn ăn theo `id` khỏi bảng `RestaurantTables`.
+ */
 export async function deleteTable(id: number): Promise<boolean> {
   try {
     await ensureDineInAndLogSchema();
@@ -4611,6 +4919,9 @@ export async function deleteTable(id: number): Promise<boolean> {
   return false;
 }
 
+/**
+ * Đảm bảo danh mục "Combo giá ưu đãi" tồn tại trong bảng `Categories` và trả về `id` của danh mục đó.
+ */
 export async function ensureComboCategory(): Promise<number | null> {
   try {
     const pool = await getCloudPool();

@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Trang Chi tiết & Theo dõi Đơn hàng (`/orders/[orderCode]`) của NooNee Food.
+ * Chức năng:
+ * - Theo dõi tiến trình đơn hàng theo thời gian thực (tự động polling mỗi 5 giây khi đơn chưa hoàn tất/hủy).
+ * - Hiển thị thông tin người nhận, chi tiết thanh toán (tạm tính, phí ship, ưu đãi, số dư ví) và danh sách món ăn.
+ * - Hỗ trợ thanh toán lại qua VietQR, hủy đơn chủ động (khi trạng thái là `Pending`), chat hỗ trợ/khiếu nại và đánh giá sao từng món ăn sau khi hoàn thành đơn.
+ */
+
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -26,6 +34,9 @@ import { Order, SupportMessage, Review } from '@/types';
 import { formatVND, formatDate } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 
+/**
+ * Component trang theo dõi chi tiết một đơn hàng dựa trên `orderCode` trên URL.
+ */
 export default function OrderTrackingPage() {
   const params = useParams();
   const orderCode = params.orderCode as string;
@@ -34,23 +45,23 @@ export default function OrderTrackingPage() {
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Chat & Complaint modal state
+  // Trạng thái hộp thoại chat hỗ trợ & khiếu nại
   const [showChat, setShowChat] = useState(false);
   const [chatMessages, setMessages] = useState<SupportMessage[]>([]);
   const [chatText, setChatText] = useState('');
   const [isComplaint, setIsComplaint] = useState(false);
   const [isSendingChat, setIsSendingChat] = useState(false);
 
-  // Customer cancellation state (STT 8)
+  // Trạng thái hủy đơn chủ động của khách hàng (chỉ cho phép khi bếp chưa chế biến)
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReasonInput, setCancelReasonInput] = useState('');
   const [isCancellingOrder, setIsCancellingOrder] = useState(false);
   const [cancelError, setCancelError] = useState('');
 
-  // Payment success banner state
+  // Trạng thái hiển thị banner chúc mừng thanh toán VietQR thành công
   const [showPaymentSuccessBanner, setShowPaymentSuccessBanner] = useState(false);
 
-  // Deduplicate items by productId so each dish is only reviewed once per order
+  // Loại bỏ các món trùng productId để mỗi món trong đơn chỉ đánh giá một lần
   const uniqueReviewableItems = React.useMemo(() => {
     if (!order?.items) return [];
     const map = new Map<number, (typeof order.items)[0]>();
@@ -67,13 +78,14 @@ export default function OrderTrackingPage() {
     [uniqueReviewableItems]
   );
 
-  // Per-item review state
+  // Trạng thái đánh giá sao, bình luận và chế độ sửa cho từng món theo productId
   const [reviewRatings, setReviewRatings] = useState<{ [key: number]: number }>({});
   const [reviewComments, setReviewComments] = useState<{ [key: number]: string }>({});
   const [existingReviews, setExistingReviews] = useState<{ [key: number]: Review }>({});
   const [editingItem, setEditingItem] = useState<{ [key: number]: boolean }>({});
   const [reviewSubmitting, setReviewSubmitting] = useState<{ [key: number]: boolean }>({});
 
+  /** Tải thông tin chi tiết đơn hàng từ API khi người dùng đã đăng nhập. */
   const fetchOrder = React.useCallback(async () => {
     if (!user || !orderCode) return;
     try {
@@ -90,6 +102,7 @@ export default function OrderTrackingPage() {
     }
   }, [orderCode, user]);
 
+  // Nạp đơn hàng lần đầu sau khi xác thực người dùng hoàn tất
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
@@ -101,6 +114,7 @@ export default function OrderTrackingPage() {
     fetchOrder();
   }, [authLoading, user?.id, orderCode, fetchOrder]);
 
+  // Tự động cập nhật trạng thái đơn hàng mỗi 5 giây khi đơn chưa Hoàn thành hoặc Đã hủy
   useEffect(() => {
     if (authLoading || !user || !orderCode) return;
     if (order?.status === 'Completed' || order?.status === 'Cancelled') return;
@@ -108,6 +122,7 @@ export default function OrderTrackingPage() {
     return () => clearInterval(timer);
   }, [authLoading, user?.id, orderCode, order?.status, fetchOrder]);
 
+  // Kiểm tra query param `paymentSuccess=true` để bật banner xác nhận thanh toán
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const urlParams = new URLSearchParams(window.location.search);
@@ -117,7 +132,7 @@ export default function OrderTrackingPage() {
     }
   }, []);
 
-  // Fetch reviews for unique items in this order once completed
+  // Tải các đánh giá đã tồn tại của người dùng cho từng món sau khi đơn hàng Hoàn thành
   const fetchOrderReviews = React.useCallback(async () => {
     if (!user || order?.status !== 'Completed' || !uniqueReviewableItems.length || !orderCode) return;
     for (const item of uniqueReviewableItems) {
@@ -136,13 +151,14 @@ export default function OrderTrackingPage() {
     }
   }, [user?.id, order?.status, orderCode, reviewProductIdsKey]);
 
+  // Kích hoạt tải danh sách đánh giá khi đơn chuyển sang trạng thái Completed
   useEffect(() => {
     if (user && order?.status === 'Completed' && reviewProductIdsKey) {
       fetchOrderReviews();
     }
   }, [user?.id, order?.status, orderCode, reviewProductIdsKey, fetchOrderReviews]);
 
-  // Support chat fetch
+  // Tải lịch sử tin nhắn hỗ trợ/khiếu nại của đơn hàng
   const fetchChatMessages = React.useCallback(async () => {
     if (!user || !orderCode) return;
     try {
@@ -157,6 +173,7 @@ export default function OrderTrackingPage() {
     }
   }, [user, orderCode]);
 
+  // Polling tin nhắn hỗ trợ mỗi 3,5 giây trong thời gian hộp thoại chat đang mở
   useEffect(() => {
     if (showChat && user && orderCode) {
       fetchChatMessages();
@@ -165,6 +182,7 @@ export default function OrderTrackingPage() {
     }
   }, [showChat, user?.id, orderCode, fetchChatMessages]);
 
+  /** Gửi tin nhắn hỗ trợ hoặc khiếu nại mới từ khách hàng tới API `/api/support`. */
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatText.trim() || !user) return;
@@ -199,6 +217,10 @@ export default function OrderTrackingPage() {
     }
   };
 
+  /**
+   * Kiểm tra dữ liệu và gửi đánh giá sao + nhận xét cho một món ăn trong đơn hàng.
+   * Yêu cầu nhận xét tối thiểu 5 ký tự và gửi kèm header xác thực.
+   */
   const handleItemReview = async (productId: number, productName: string) => {
     const rating = reviewRatings[productId] || 5;
     const comment = reviewComments[productId] || '';
@@ -242,6 +264,10 @@ export default function OrderTrackingPage() {
     }
   };
 
+  /**
+   * Gửi yêu cầu hủy đơn hàng chủ động từ khách hàng (`PATCH /api/orders/[orderCode]`).
+   * Chỉ áp dụng khi đơn đang ở trạng thái `Pending` và cập nhật lại giao diện sau khi hủy thành công.
+   */
   const handleCustomerCancelOrder = async () => {
     if (!order) return;
     setIsCancellingOrder(true);
@@ -270,6 +296,7 @@ export default function OrderTrackingPage() {
     }
   };
 
+  // Hiển thị trạng thái đang tải dữ liệu hoặc đang kiểm tra đăng nhập
   if (loading || authLoading) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
@@ -279,6 +306,7 @@ export default function OrderTrackingPage() {
     );
   }
 
+  // Bảo vệ quyền riêng tư: yêu cầu đăng nhập mới được xem chi tiết đơn hàng
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
@@ -301,6 +329,7 @@ export default function OrderTrackingPage() {
     );
   }
 
+  // Trường hợp không tìm thấy đơn hàng hoặc không có quyền truy cập
   if (!order) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
@@ -312,6 +341,7 @@ export default function OrderTrackingPage() {
     );
   }
 
+  // Cấu hình 4 bước tiến trình xử lý đơn hàng hiển thị trên thanh trạng thái
   const steps = [
     { key: 'Pending', label: 'Tiếp nhận', icon: Clock, desc: 'Đã nhận đơn' },
     { key: 'Processing', label: 'Chế biến', icon: CookingPot, desc: 'Bếp đang nấu' },
@@ -319,6 +349,7 @@ export default function OrderTrackingPage() {
     { key: 'Completed', label: 'Hoàn thành', icon: CheckCircle2, desc: 'Đã giao món' },
   ];
 
+  /** Quy đổi trạng thái đơn hàng hiện tại thành chỉ số bước (0-3) trên thanh tiến trình. */
   const getStepIndex = (status: string) => {
     switch (status) {
       case 'Pending':
@@ -339,7 +370,7 @@ export default function OrderTrackingPage() {
   return (
     <div className="bg-white min-h-screen py-6 sm:py-10 pb-20 md:pb-10">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Header */}
+        {/* Phần đầu trang: mã đơn hàng, nhãn trạng thái thanh toán/đơn nhóm và các nút thao tác */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#dddddd] gap-4">
           <div className="flex items-start sm:items-center gap-3">
             <Link
@@ -384,7 +415,7 @@ export default function OrderTrackingPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Link directly to Live Chat for this order (STT 4 & 5) */}
+            {/* Liên kết mở trang chat trực tiếp với quán kèm mã đơn hàng */}
             <Link
               href={`/contact?orderCode=${encodeURIComponent(order.orderCode)}`}
               className="h-9 sm:h-10 px-3 sm:px-3.5 bg-white border border-[#A30029] text-[#A30029] hover:bg-[#fff1f2] rounded-[6px] text-[12px] sm:text-[13px] font-semibold flex items-center gap-1.5 transition shadow-xs"
@@ -393,7 +424,7 @@ export default function OrderTrackingPage() {
               <span>Cần hỗ trợ? (Chat quán)</span>
             </Link>
 
-            {/* Cancel order button if kitchen has not cooked yet (STT 8) */}
+            {/* Nút hủy đơn hàng (chỉ hiển thị khi bếp chưa chế biến và đúng chủ đơn nếu là đơn nhóm) */}
             {order.status === 'Pending' && (!order.groupCode || (user && order.userId === user.id)) && (
               <button
                 type="button"
@@ -421,7 +452,7 @@ export default function OrderTrackingPage() {
           </div>
         </div>
 
-        {/* Payment Success Celebratory Banner */}
+        {/* Banner chúc mừng thanh toán VietQR thành công */}
         {showPaymentSuccessBanner && (
           <div className="bg-[#f0fdf4] border-2 border-[#86efac] rounded-[10px] p-4 sm:p-5 flex items-start justify-between gap-3 shadow-xs animate-in slide-in-from-top duration-300">
             <div className="flex items-start gap-3">
@@ -448,7 +479,7 @@ export default function OrderTrackingPage() {
           </div>
         )}
 
-        {/* Realtime Progress Stepper or Cancellation Banner */}
+        {/* Thanh tiến trình giao hàng thời gian thực hoặc thông báo hủy đơn & hoàn tiền */}
         {order.status === 'Cancelled' ? (
           <div className="bg-[#fff1f2] rounded-[10px] p-4 sm:p-8 border border-[#fecdd3] space-y-4 shadow-xs">
             <div className="flex items-start gap-3 sm:gap-4">
@@ -534,9 +565,9 @@ export default function OrderTrackingPage() {
           </div>
         )}
 
-        {/* Details Grid */}
+        {/* Lưới thông tin chi tiết: địa chỉ nhận món và thông tin thanh toán */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Recipient info */}
+          {/* Thông tin người nhận và địa chỉ giao món */}
           <div className="bg-white rounded-[10px] p-6 border border-[#dddddd] space-y-4 text-[13px] shadow-xs">
             <h3 className="text-[14px] font-semibold text-[#181d26] flex items-center gap-2 pb-2 border-b border-[#dddddd]">
               <MapPin className="w-4 h-4 text-[#A30029]" />
@@ -566,7 +597,7 @@ export default function OrderTrackingPage() {
             </div>
           </div>
 
-          {/* Payment info */}
+          {/* Thông tin phương thức, tạm tính, phí giao hàng, ưu đãi và số dư ví */}
           <div className="bg-white rounded-[10px] p-6 border border-[#dddddd] space-y-4 text-[13px] shadow-xs">
             <h3 className="text-[14px] font-semibold text-[#181d26] flex items-center gap-2 pb-2 border-b border-[#dddddd]">
               <FileText className="w-4 h-4 text-[#A30029]" />
@@ -590,10 +621,12 @@ export default function OrderTrackingPage() {
                 </strong>
               </div>
               {(() => {
+                // Tính tổng tiền món ăn từ danh sách chi tiết hoặc suy ngược khi không có items
                 const itemsSubtotal = (order.items && order.items.length > 0)
                   ? order.items.reduce((sum, it) => sum + (Number(it.total) || (Number(it.price) * Number(it.quantity)) || 0), 0)
                   : (order.totalAmount + (order.discountAmount || 0));
 
+                // Ưu tiên phí ship lưu rõ trong đơn; nếu thiếu thì suy ra từ tổng thanh toán + ví + giảm giá - tiền món
                 const hasExplicitShipping = order.shippingFee !== undefined && order.shippingFee !== null;
                 const rawShippingFee = hasExplicitShipping
                   ? Number(order.shippingFee)
@@ -639,7 +672,7 @@ export default function OrderTrackingPage() {
           </div>
         </div>
 
-        {/* Ordered Items Table */}
+        {/* Bảng danh sách món ăn, topping và ghi chú bếp trong đơn hàng */}
         <div className="bg-white rounded-[10px] p-6 sm:p-8 border border-[#dddddd] space-y-4 shadow-xs">
           <h3 className="text-[14px] font-semibold text-[#181d26]">
             Danh sách món ăn trong đơn
@@ -681,7 +714,7 @@ export default function OrderTrackingPage() {
           </div>
         </div>
 
-        {/* Customer Reviews & Ratings Section for Items in this order */}
+        {/* Khu vực đánh giá và chấm sao từng món ăn sau khi giao hàng thành công */}
         <div className="bg-white rounded-[10px] p-6 sm:p-8 border border-[#dddddd] space-y-6 shadow-xs">
           <div className="border-b border-[#dddddd] pb-4">
             <h3 className="text-[16px] font-semibold text-[#181d26] flex items-center gap-2">
@@ -871,11 +904,11 @@ export default function OrderTrackingPage() {
         </div>
       </div>
 
-      {/* Complaint & Support Chat Modal */}
+      {/* Hộp thoại chat hỗ trợ và gửi khiếu nại trực tiếp với quán */}
       {showChat && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white w-full max-w-lg rounded-[12px] shadow-2xl border border-[#dddddd] overflow-hidden flex flex-col h-[560px]">
-            {/* Modal Header */}
+            {/* Đầu hộp thoại hỗ trợ */}
             <div className="p-4 border-b border-[#dddddd] bg-[#f8fafc] flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <MessageSquare className="w-5 h-5 text-[#A30029]" />
@@ -894,7 +927,7 @@ export default function OrderTrackingPage() {
               </button>
             </div>
 
-            {/* Chat message body */}
+            {/* Danh sách nội dung tin nhắn trao đổi */}
             <div className="flex-1 p-4 overflow-y-auto space-y-3">
               {chatMessages.length === 0 ? (
                 <div className="text-center py-12 text-[#9297a0] text-[13px] space-y-2">
@@ -939,7 +972,7 @@ export default function OrderTrackingPage() {
               )}
             </div>
 
-            {/* Chat input form */}
+            {/* Biểu mẫu nhập tin nhắn và đánh dấu khiếu nại */}
             <form onSubmit={handleSendChat} className="p-4 border-t border-[#dddddd] bg-[#f8fafc] space-y-2.5">
               <label className="flex items-center gap-2 text-[12px] text-[#A30029] font-semibold cursor-pointer select-none">
                 <input
@@ -974,7 +1007,7 @@ export default function OrderTrackingPage() {
         </div>
       )}
 
-      {/* Customer Cancel Modal (STT 8) */}
+      {/* Hộp thoại xác nhận hủy đơn hàng dành cho khách hàng */}
       {showCancelModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-in fade-in duration-150">
           <div className="bg-white rounded-[12px] w-full max-w-md shadow-2xl border border-[#dddddd] p-5 space-y-4">

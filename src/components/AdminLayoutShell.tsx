@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Tệp: AdminLayoutShell.tsx
+ * Mục đích: Khung bố cục (layout shell) chung cho toàn bộ trang quản trị NooNee Workspace,
+ * bao gồm thanh điều hướng bên trái (Desktop Sidebar), ngăn kéo trên di động (Mobile Drawer),
+ * thanh tiêu đề trên cùng có bộ chọn cơ sở làm việc và thông báo khiếu nại chưa đọc.
+ * Tính năng: Khu vực Quản trị (Admin Workspace) - Bố cục & Điều hướng phân quyền.
+ */
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -23,6 +31,11 @@ import { useAuth } from '@/context/AuthContext';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 import AdminHeaderUser from '@/components/AdminHeaderUser';
 
+/**
+ * Component vỏ bọc bố cục khu vực quản trị.
+ * Lọc menu điều hướng theo vai trò (`admin`, `manager`, `staff`), kiểm tra định kỳ
+ * khiếu nại khách hàng (dành riêng cho Tổng quản lý `admin`) và hỗ trợ chuyển đổi cơ sở.
+ */
 export default function AdminLayoutShell({ children }: { children: React.ReactNode }) {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [hasUnreadComplaint, setHasUnreadComplaint] = useState(false);
@@ -30,6 +43,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
   const { user, logout } = useAuth();
   const { adminBranch, setAdminBranch, canSwitchBranch } = useAdminBranch();
 
+  // Định kỳ 6 giây kiểm tra tin nhắn khiếu nại từ khách hàng (chỉ kích hoạt với vai trò admin)
   React.useEffect(() => {
     if (user?.role !== 'admin') return;
     const checkSupport = async () => {
@@ -47,6 +61,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
     return () => clearInterval(interval);
   }, [user?.role]);
 
+  // Danh sách toàn bộ các mục điều hướng quản trị kèm phân quyền từng vai trò
   const allLinks = [
     {
       name: user?.role === 'manager' ? 'Doanh thu hôm nay' : 'Tổng quan hệ thống',
@@ -122,13 +137,14 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
     },
   ];
 
+  // Lọc các mục điều hướng phù hợp với vai trò tài khoản đang đăng nhập
   const links = allLinks.filter((item) => user?.role && item.roles.includes(user.role));
 
   return (
     <div className="flex min-h-screen bg-[#f8fafc]">
-      {/* 1. Desktop Sidebar (Permanent on lg screens) */}
+      {/* 1. Thanh điều hướng bên trái cố định trên màn hình lớn (Desktop Sidebar) */}
       <aside className="hidden lg:flex w-64 bg-white text-[#333840] sticky top-0 h-screen flex-col border-r border-[#dddddd] shrink-0 z-30 overflow-hidden">
-        {/* Brand Header */}
+        {/* Phần tiêu đề thương hiệu trong Sidebar */}
         <div className="h-16 px-6 border-b border-[#dddddd] flex items-center gap-3">
           <div className="w-8 h-8 rounded-[6px] bg-[#A30029] text-white flex items-center justify-center font-medium shadow-xs">
             <ShieldCheck className="w-4 h-4" />
@@ -143,7 +159,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
           </div>
         </div>
 
-        {/* Desktop Nav Links */}
+        {/* Danh sách liên kết điều hướng trên Desktop */}
         <nav className="flex-1 px-3 py-6 space-y-1 overflow-y-auto">
           {links.map((link) => {
             const Icon = link.icon;
@@ -168,7 +184,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
           })}
         </nav>
 
-        {/* Desktop Footer */}
+        {/* Chân trang Sidebar Desktop: về trang bán hàng & đăng xuất */}
         <div className="p-4 border-t border-[#dddddd] space-y-1">
           <Link
             href="/"
@@ -187,18 +203,18 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
         </div>
       </aside>
 
-      {/* 2. Mobile Drawer & Backdrop */}
+      {/* 2. Ngăn kéo điều hướng trên thiết bị di động (Mobile Drawer) & lớp phủ nền */}
       {mobileDrawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          {/* Backdrop */}
+          {/* Lớp phủ nền tối đóng drawer khi bấm ra ngoài */}
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
             onClick={() => setMobileDrawerOpen(false)}
           />
 
-          {/* Drawer Sidebar */}
+          {/* Nội dung ngăn kéo Sidebar trên Mobile */}
           <div className="relative w-72 max-w-[80vw] bg-white h-full flex flex-col shadow-2xl border-r border-[#dddddd] z-10 animate-in slide-in-from-left duration-200">
-            {/* Drawer Header */}
+            {/* Đầu ngăn kéo Mobile */}
             <div className="h-16 px-5 border-b border-[#dddddd] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-[6px] bg-[#A30029] text-white flex items-center justify-center font-medium shadow-xs">
@@ -222,7 +238,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
               </button>
             </div>
 
-            {/* Mobile Nav Links */}
+            {/* Danh sách liên kết điều hướng trên Mobile */}
             <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
               {links.map((link) => {
                 const Icon = link.icon;
@@ -248,7 +264,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
               })}
             </nav>
 
-            {/* Mobile Footer */}
+            {/* Chân ngăn kéo Mobile */}
             <div className="p-4 border-t border-[#dddddd] space-y-2 bg-[#f8fafc]">
               <Link
                 href="/"
@@ -273,12 +289,12 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
         </div>
       )}
 
-      {/* 3. Main Workspace Container */}
+      {/* 3. Khung làm việc chính (Main Workspace) */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Header with Chrome-Style Tabs */}
+        {/* Thanh tiêu đề trên cùng: nút mở menu mobile, trạng thái hệ thống, chọn cơ sở và thông tin người dùng */}
         <header className="h-16 bg-[#f8fafc] border-b border-[#dddddd] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-2.5 shrink-0">
-            {/* Mobile Hamburger Toggle */}
+            {/* Nút mở thanh điều hướng trên màn hình di động */}
             <button
               onClick={() => setMobileDrawerOpen(true)}
               className="lg:hidden p-2 text-[#333840] hover:text-[#A30029] hover:bg-gray-100 rounded-lg transition"
@@ -298,7 +314,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
             </div>
           </div>
 
-          {/* Top Single Branch Selector Dropdown (Admin) or Fixed Branch Pill (Manager / Staff) */}
+          {/* Bộ chọn cơ sở cho Tổng quản lý (Admin) hoặc nhãn cơ sở cố định cho Quản lý / Nhân viên */}
           {canSwitchBranch ? (
             <div className="relative min-w-0">
               <select
@@ -326,7 +342,7 @@ export default function AdminLayoutShell({ children }: { children: React.ReactNo
           </div>
         </header>
 
-        {/* Main Content Area */}
+        {/* Vùng hiển thị nội dung của từng trang quản trị con */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>

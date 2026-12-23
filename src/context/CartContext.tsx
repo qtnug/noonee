@@ -1,5 +1,14 @@
 'use client';
 
+/**
+ * Context quản lý giỏ hàng toàn cục cho ứng dụng NooNee Food.
+ * Chức năng chính:
+ * - Quản lý danh sách món trong giỏ theo từng tài khoản (userId) và từng cơ sở (branchId).
+ * - Lưu giỏ hàng khách vãng lai vào localStorage và tự động gộp lên SQL Server khi đăng nhập.
+ * - Đồng bộ trạng thái giỏ hàng lên API `/api/cart` kèm hàng đợi tuần tự, cơ chế retry và hủy request cũ.
+ * - Cung cấp các thao tác thêm, xóa, cập nhật số lượng, ghi chú món, xóa toàn bộ và khôi phục giỏ hàng.
+ */
+
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { Product, CartItem, ProductTopping } from '@/types';
 import { useAuth } from '@/context/AuthContext';
@@ -13,6 +22,7 @@ import {
   shouldResetCartOnBranchChange,
 } from '@/lib/cartUtils';
 
+/** Định nghĩa kiểu dữ liệu và các hàm thao tác mà CartContext cung cấp cho component con */
 interface CartContextType {
   cart: CartItem[];
   addToCart: (
@@ -34,17 +44,25 @@ interface CartContextType {
   syncError: string | null;
 }
 
+/** Đại diện cho một tác vụ đồng bộ giỏ hàng chờ gửi lên server (cập nhật PUT hoặc xóa DELETE) */
 type QueuedSyncOp =
   | { kind: 'put'; payload: string; scopeKey: string; epoch: number }
   | { kind: 'delete'; branchId: number | 'all'; emptyPayload: string; scopeKey: string; epoch: number };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+/** Khóa localStorage cũ trước khi tách giỏ hàng riêng theo từng cơ sở */
 const LEGACY_GUEST_CART_KEY = 'food_cart';
+/** Tạo khóa localStorage giỏ hàng cho khách vãng lai theo ID cơ sở đã chuẩn hóa */
 function guestCartKey(branchId: number): string {
   return `food_cart_branch_${normalizeBranchId(branchId)}`;
 }
 
+/**
+ * Đọc giỏ hàng của khách vãng lai từ localStorage theo cơ sở.
+ * Tự động di chuyển dữ liệu từ khóa cũ (`food_cart`) sang đúng cơ sở hợp lệ nếu tồn tại,
+ * đồng thời chuẩn hóa cấu trúc item và lọc bỏ món không bán ở cơ sở hiện tại.
+ */
 function readGuestCart(branchId: number): CartItem[] {
   const safeBranch = normalizeBranchId(branchId);
   try {
@@ -82,26 +100,28 @@ function readGuestCart(branchId: number): CartItem[] {
   }
 }
 
+/** Xóa giỏ hàng khách vãng lai trong localStorage của một cơ sở cụ thể (và xóa khóa cũ nếu còn) */
 function clearGuestCartForBranch(branchId: number) {
   try {
     localStorage.removeItem(guestCartKey(branchId));
     localStorage.removeItem(LEGACY_GUEST_CART_KEY);
   } catch {
-    // ignore
+    // Bỏ qua lỗi khi trình duyệt chặn hoặc không hỗ trợ localStorage
   }
 }
 
+/** Xóa toàn bộ giỏ hàng khách vãng lai của cả 2 cơ sở và khóa cũ */
 function clearAllGuestCarts() {
   try {
     localStorage.removeItem(guestCartKey(1));
     localStorage.removeItem(guestCartKey(2));
     localStorage.removeItem(LEGACY_GUEST_CART_KEY);
   } catch {
-    // ignore
+    // Bỏ qua lỗi khi trình duyệt chặn hoặc không hỗ trợ localStorage
   }
 }
 
-/** Payload gửi lên server kèm branchId */
+/** Đóng gói danh sách món thành chuỗi JSON payload gửi lên server kèm branchId */
 function toServerPayload(items: CartItem[], branchId: number): string {
   return JSON.stringify({
     branchId: normalizeBranchId(branchId),
@@ -118,6 +138,7 @@ function toServerPayload(items: CartItem[], branchId: number): string {
   });
 }
 
+/** Phân tích và chuẩn hóa dữ liệu giỏ hàng trả về từ server, chỉ giữ lại món phục vụ tại cơ sở branchId */
 function parseServerItems(data: unknown, branchId: number): CartItem[] {
   if (!Array.isArray(data)) return [];
   return (data.map(normalizeCartItem).filter(Boolean) as CartItem[]).filter((item) =>
@@ -125,6 +146,10 @@ function parseServerItems(data: unknown, branchId: number): CartItem[] {
   );
 }
 
+/**
+ * Provider bao bọc ứng dụng để cung cấp trạng thái và hành động giỏ hàng.
+ * Tự động phân tách phạm vi giỏ hàng theo `userId` và `branchId` thông qua `scopeKey`.
+ */
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
   const { currentBranch, isBranchReady, isAutoDetected } = useBranch();
@@ -139,6 +164,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [serverSyncReady, setServerSyncReady] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  // Các ref theo dõi scope hiện tại, tránh race condition khi đổi tài khoản/cơ sở hoặc đồng bộ liên tiếp
   const loadedScopeRef = useRef<string | undefined>(undefined);
   const prevUserIdRef = useRef<number | null | undefined>(undefined);
   const prevBranchIdRef = useRef<number | undefined>(undefined);
@@ -149,6 +175,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const syncEpochRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  /**
+   * Thực thi tuần tự hàng đợi đồng bộ giỏ hàng lên API `/api/cart`.
+   * Có cơ chế thử lại (tối đa 2 lần với lỗi mạng/5xx), bỏ qua kết quả nếu epoch/scope đã thay đổi,
+   * và thông báo lỗi cho người dùng qua toast khi đồng bộ thất bại hoàn toàn.
+   */
   async function flushSyncQueue() {
     if (inFlightSyncRef.current) return;
     const next = queuedSyncRef.current;
@@ -192,6 +223,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
+          // Không thử lại với lỗi client/phân quyền (400/401/403) hoặc khi đã hết số lần retry
           if (res.status === 400 || res.status === 401 || res.status === 403 || attempt === MAX_RETRIES) {
             if (syncEpochRef.current === next.epoch && loadedScopeRef.current === next.scopeKey) {
               const msg =
@@ -222,7 +254,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // Wait briefly before retrying if no newer operation superseded this epoch
+        // Đợi một khoảng ngắn trước khi thử lại nếu chưa có thao tác mới hơn thay thế epoch này
         await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
         if (queuedSyncRef.current) {
           return;
@@ -237,6 +269,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  /** Lên lịch đồng bộ giỏ hàng lên server: tăng epoch, hủy request đang chạy và ghi vào hàng đợi */
   function scheduleServerSync(payload: string, targetScopeKey: string) {
     syncEpochRef.current += 1;
     const epoch = syncEpochRef.current;
@@ -245,7 +278,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     void flushSyncQueue();
   }
 
-  // 1. Nạp giỏ hàng khi đổi tài khoản; làm mới giỏ hàng khi người dùng chuyển cơ sở
+  // 1. Nạp giỏ hàng khi đổi tài khoản; làm mới giỏ hàng khi người dùng chủ động chuyển cơ sở
   useEffect(() => {
     if (authLoading || !isBranchReady) return;
     if (loadedScopeRef.current === scopeKey) return;
@@ -257,7 +290,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     prevBranchIdRef.current = branchId;
     loadedScopeRef.current = scopeKey;
     if (hadLoadedScope) {
-      // Prevent Effect 2 in this commit from saving the old scope's stale cart state
+      // Ngăn Effect 2 trong cùng lần commit lưu lại trạng thái giỏ hàng cũ của scope trước đó
       skipNextSaveRef.current = true;
     }
     syncEpochRef.current += 1;
@@ -267,6 +300,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setSyncError(null);
     setServerSyncReady(false);
 
+    // Nếu người dùng chuyển cơ sở thủ công, reset giỏ hàng ở cả localStorage lẫn server
     if (shouldResetCartOnBranchChange(prevBranchId, branchId, isAutoDetected)) {
       setCart([]);
       clearAllGuestCarts();
@@ -287,7 +321,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Khách vãng lai: nạp giỏ hàng riêng của cơ sở đang chọn
+    // Khách vãng lai: nếu vừa đăng xuất từ tài khoản thì xóa sạch giỏ, ngược lại đọc từ localStorage
     if (userId === null) {
       if (typeof prevUserId === 'number') {
         setCart([]);
@@ -299,7 +333,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Đã đăng nhập: nạp giỏ hàng riêng của (userId, branchId)
+    // Đã đăng nhập: nếu có món khách vãng lai thì gộp lên server, ngược lại tải giỏ từ server
     setIsLoaded(false);
     const guestItems = readGuestCart(branchId);
 
@@ -335,7 +369,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [authLoading, isBranchReady, scopeKey, userId, branchId, isAutoDetected]);
 
-  // 2. Lưu giỏ hàng theo đúng cơ sở đang chọn
+  // 2. Lưu giỏ hàng mỗi khi state thay đổi: khách vãng lai lưu localStorage, đã đăng nhập đồng bộ server
   useEffect(() => {
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
@@ -348,7 +382,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       try {
         localStorage.setItem(guestCartKey(branchId), JSON.stringify(cart));
       } catch {
-        // ignore
+        // Bỏ qua lỗi khi không ghi được vào localStorage
       }
       return;
     }
@@ -360,6 +394,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     scheduleServerSync(payload, scopeKey);
   }, [cart, userId, branchId, scopeKey, isLoaded, isBranchReady, serverSyncReady]);
 
+  /** Thêm món vào giỏ hàng; nếu trùng món + topping + ghi chú thì cộng dồn số lượng (tối đa 99) */
   const addToCart = (
     product: Product,
     quantity = 1,
@@ -397,6 +432,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  /** Xóa một dòng khỏi giỏ hàng theo `cartItemId` (hoặc `product.id` để tương thích ngược) */
   const removeFromCart = (cartItemId: string | number) => {
     setCart((prev) =>
       prev.filter(
@@ -407,6 +443,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  /** Cập nhật số lượng của một dòng giỏ hàng (tối đa 99); nếu <= 0 thì xóa dòng đó */
   const updateQuantity = (cartItemId: string | number, quantity: number) => {
     if (quantity <= 0) {
       removeFromCart(cartItemId);
@@ -425,6 +462,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  /**
+   * Cập nhật ghi chú cho một dòng giỏ hàng và tính lại `cartItemId`.
+   * Nếu ghi chú mới trùng với một dòng khác đang có trong giỏ thì gộp số lượng hai dòng lại.
+   */
   const updateItemNote = (cartItemId: string, note: string) => {
     const cleanNote = note.trim();
     setCart((prev) => {
@@ -461,6 +502,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  /** Xóa toàn bộ giỏ hàng của cơ sở hiện tại và gửi lệnh DELETE lên server nếu đã đăng nhập */
   const clearCart = () => {
     setCart([]);
     if (typeof userId === 'number' && serverSyncReady) {
@@ -480,6 +522,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  /** Khôi phục danh sách món vào giỏ hàng (dùng cho tính năng đặt lại đơn cũ), chỉ giữ món hợp lệ tại cơ sở hiện tại */
   const restoreCart = (items: CartItem[]) => {
     const valid = (items.map(normalizeCartItem).filter(Boolean) as CartItem[]).filter((item) =>
       isProductAvailableAtBranch(item.product, branchId)
@@ -487,6 +530,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setCart(valid);
   };
 
+  // Tổng số lượng tất cả món và tổng tạm tính (đã bao gồm giá topping)
   const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
   const totalPrice = cart.reduce(
     (sum, item) => sum + (item.itemPrice || item.product.price) * item.quantity,
@@ -516,6 +560,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Hook truy cập CartContext; bắt buộc phải được gọi bên trong CartProvider */
 export function useCart() {
   const context = useContext(CartContext);
   if (!context) {

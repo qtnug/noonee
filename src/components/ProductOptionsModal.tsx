@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component Modal tùy chọn món ăn (topping, ghi chú khẩu vị, số lượng) của NooNee Food.
+ * Render qua React Portal vào document.body, kiểm tra chi nhánh phục vụ hiện tại,
+ * hỗ trợ thêm vào giỏ hàng kèm thông báo toast hoặc chuyển thẳng sang trang thanh toán.
+ */
+
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
@@ -22,6 +28,9 @@ import { useBranch } from '@/context/BranchContext';
 import { isProductAvailableAtBranch } from '@/lib/cartUtils';
 import { useToast } from '@/context/ToastContext';
 
+/**
+ * Lấy danh sách topping hợp lệ của một món ăn (trả về mảng rỗng nếu món không có topping).
+ */
 export function getAvailableToppings(product: Product): ProductTopping[] {
   if (product.toppings && Array.isArray(product.toppings) && product.toppings.length > 0) {
     return product.toppings;
@@ -29,12 +38,17 @@ export function getAvailableToppings(product: Product): ProductTopping[] {
   return [];
 }
 
+/** Props đầu vào cho component ProductOptionsModal. */
 interface ProductOptionsModalProps {
   product: Product;
   isOpen: boolean;
   onClose: () => void;
 }
 
+/**
+ * Modal cho phép thực khách chọn topping, nhập ghi chú món ăn, điều chỉnh số lượng
+ * và thêm vào giỏ hoặc mua ngay (có kiểm tra món có bán tại cơ sở đang chọn hay không).
+ */
 export default function ProductOptionsModal({
   product,
   isOpen,
@@ -44,6 +58,7 @@ export default function ProductOptionsModal({
   const { addToCart, setIsCartOpen } = useCart();
   const { currentBranch, selectBranch } = useBranch();
   const toast = useToast();
+  // Kiểm tra xem món này có đang phục vụ tại cơ sở khách hàng đã chọn hay không
   const isServedAtCurrentBranch = isProductAvailableAtBranch(product, currentBranch.id);
   const [mounted, setMounted] = useState(false);
   const [quantity, setQuantity] = useState(1);
@@ -51,14 +66,15 @@ export default function ProductOptionsModal({
   const [itemNote, setItemNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Available toppings for this product
+  // Danh sách topping khả dụng của món ăn hiện tại
   const availableToppings = getAvailableToppings(product);
 
+  // Đánh dấu đã mount ở phía client để dùng createPortal an toàn với SSR
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  // Reset state whenever modal is opened
+  // Đặt lại số lượng, topping, ghi chú và khóa cuộn trang nền mỗi khi mở modal
   useEffect(() => {
     if (isOpen) {
       setQuantity(1);
@@ -74,7 +90,7 @@ export default function ProductOptionsModal({
     };
   }, [isOpen]);
 
-  // Handle ESC key
+  // Lắng nghe phím ESC để đóng modal nhanh
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
@@ -87,6 +103,7 @@ export default function ProductOptionsModal({
 
   if (!mounted) return null;
 
+  // Bật/tắt một topping trong danh sách lựa chọn
   const toggleTopping = (topping: ProductTopping) => {
     setSelectedToppings((prev) => {
       const exists = prev.some((t) => t.id === topping.id);
@@ -98,15 +115,17 @@ export default function ProductOptionsModal({
     });
   };
 
+  // Tính tổng tiền topping, đơn giá một phần và tổng tiền theo số lượng
   const toppingsTotal = selectedToppings.reduce((sum, t) => sum + (t.price || 0), 0);
   const unitPrice = product.price + toppingsTotal;
   const totalPrice = unitPrice * quantity;
 
+  // Xác nhận thêm món vào giỏ hàng, đóng modal và hiện thông báo toast có nút mở giỏ
   const handleConfirmAdd = () => {
     setIsSubmitting(true);
     addToCart(product, quantity, selectedToppings, itemNote.trim());
 
-    // Close modal and show smooth toast feedback with quick action to open cart
+    // Đóng modal và hiển thị toast kèm nút thao tác nhanh mở ngăn kéo giỏ hàng
     setTimeout(() => {
       setIsSubmitting(false);
       onClose();
@@ -121,6 +140,7 @@ export default function ProductOptionsModal({
     }, 200);
   };
 
+  // Thêm món vào giỏ hàng và điều hướng ngay tới trang thanh toán
   const handleBuyNow = () => {
     setIsSubmitting(true);
     addToCart(product, quantity, selectedToppings, itemNote.trim());
@@ -147,16 +167,16 @@ export default function ProductOptionsModal({
             className="bg-white w-full sm:max-w-lg rounded-t-[20px] sm:rounded-[16px] border border-[#dddddd] shadow-2xl flex flex-col max-h-[85vh] sm:max-h-[90vh] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-        {/* Mobile Drag Indicator Bar */}
+        {/* Thanh kéo trang trí trên màn hình điện thoại */}
         <div className="sm:hidden flex items-center justify-center pt-2.5 pb-1 bg-white">
           <div className="w-10 h-1 bg-gray-300 rounded-full" />
         </div>
 
-        {/* Modal Header */}
+        {/* Phần đầu Modal: ảnh thu nhỏ, tên, giá gốc và nút đóng */}
         <div className="p-3.5 sm:p-5 border-b border-[#dddddd] bg-white sticky top-0 z-10">
           <div className="flex items-start justify-between gap-3">
             <div className="flex gap-3.5 items-center">
-              {/* Product Thumbnail */}
+              {/* Ảnh thu nhỏ món ăn */}
               <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[10px] overflow-hidden bg-[#fff1f2]/20 border border-[#dddddd] shrink-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -166,7 +186,7 @@ export default function ProductOptionsModal({
                 />
               </div>
 
-              {/* Product Basics */}
+              {/* Tên và giá cơ bản của món */}
               <div className="space-y-1 min-w-0">
                 <h3 className="text-[16px] sm:text-[18px] font-semibold text-[#181d26] leading-snug line-clamp-1">
                   {product.name}
@@ -177,7 +197,7 @@ export default function ProductOptionsModal({
               </div>
             </div>
 
-            {/* Close Button */}
+            {/* Nút đóng modal */}
             <button
               onClick={onClose}
               className="p-1.5 rounded-[8px] text-[#9297a0] hover:text-[#181d26] hover:bg-[#f8fafc] border border-transparent hover:border-[#dddddd] transition"
@@ -194,9 +214,9 @@ export default function ProductOptionsModal({
           )}
         </div>
 
-        {/* Modal Body: Options & Notes (Scrollable) */}
+        {/* Thân Modal (cuộn dọc): chọn topping và ghi chú món ăn */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
-          {/* 1. Toppings Selector */}
+          {/* 1. Bộ chọn topping đi kèm */}
           {availableToppings.length > 0 && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
@@ -258,7 +278,7 @@ export default function ProductOptionsModal({
             </div>
           )}
 
-          {/* 2. Item Culinary Note */}
+          {/* 2. Ghi chú khẩu vị riêng cho món */}
           <div className="space-y-2 pt-3 border-t border-[#dddddd]">
             <label className="text-[13px] font-semibold text-[#181d26]">
               <span>Ghi chú:</span>
@@ -274,7 +294,7 @@ export default function ProductOptionsModal({
           </div>
         </div>
 
-        {/* Modal Footer: Quantity Stepper & Action Buttons */}
+        {/* Chân Modal: bộ chọn số lượng và cụm nút hành động */}
         <div className="p-4 sm:p-5 border-t border-[#dddddd] bg-[#f8fafc] sticky bottom-0">
           <div className="flex items-center justify-between gap-3 mb-3">
             <div>
@@ -284,7 +304,7 @@ export default function ProductOptionsModal({
               </span>
             </div>
 
-            {/* Quantity Stepper */}
+            {/* Bộ tăng/giảm số lượng món */}
             <div className="flex items-center border border-[#dddddd] rounded-[8px] bg-white h-10 px-1 shadow-xs">
               <button
                 type="button"
@@ -308,7 +328,7 @@ export default function ProductOptionsModal({
             </div>
           </div>
 
-          {/* Action Buttons: Thêm vào giỏ & Mua ngay */}
+          {/* Cảnh báo đổi cơ sở nếu món không phục vụ tại chi nhánh hiện tại, ngược lại hiện nút Thêm vào giỏ & Mua ngay */}
           {!isServedAtCurrentBranch ? (
             <div className="bg-amber-50 border border-amber-200 rounded-[10px] p-3 flex items-center justify-between gap-2 text-[12px] text-amber-900">
               <span>

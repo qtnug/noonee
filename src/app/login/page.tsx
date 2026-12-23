@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Đăng nhập & Đăng ký tài khoản (/login) của NooNee Food.
+ * Hỗ trợ chuyển đổi qua lại giữa chế độ đăng nhập và đăng ký khách hàng mới,
+ * kiểm tra độ mạnh mật khẩu theo thời gian thực, gợi ý địa chỉ giao hàng,
+ * bảo vệ chống bot bằng trường bẫy honeypot và điều hướng theo vai trò sau khi xác thực.
+ */
+
 import React, { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -17,13 +24,20 @@ import { useAuth } from '@/context/AuthContext';
 import AddressAutocompleteInput from '@/components/AddressAutocompleteInput';
 import { sanitizeRedirectPath } from '@/lib/authHelpers';
 
+/**
+ * Component nội dung chính xử lý form Đăng nhập và Đăng ký.
+ * Đọc tham số URL (`mode`, `redirect`, `returnUrl`) để xác định tab mặc định
+ * và đường dẫn quay lại an toàn sau khi người dùng xác thực thành công.
+ */
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, login } = useAuth();
 
+  // Xác định chế độ khởi tạo từ query param (?mode=register)
   const initialMode = searchParams.get('mode') === 'register' ? 'register' : 'login';
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  // State lưu thông tin biểu mẫu đăng nhập / đăng ký
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -33,12 +47,14 @@ function LoginContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Trường honeypot ẩn dùng để phát hiện bot tự động điền form
   const [hpBotTrap, setHpBotTrap] = useState('');
 
+  // Chuẩn hóa đường dẫn chuyển hướng sau đăng nhập để tránh lỗ hổng Open Redirect
   const rawRedirect = searchParams.get('redirect') || searchParams.get('returnUrl') || '';
   const safeRedirect = sanitizeRedirectPath(rawRedirect);
 
-  // Prevent logged in users from visiting login/register page
+  // Ngăn người dùng đã đăng nhập truy cập lại trang đăng nhập/đăng ký, tự động chuyển hướng theo vai trò
   useEffect(() => {
     if (user) {
       if (user.role === 'staff') {
@@ -51,7 +67,7 @@ function LoginContent() {
     }
   }, [user, router, safeRedirect]);
 
-  // Password strength calculation
+  // Tính toán độ mạnh mật khẩu theo 5 tiêu chí (độ dài >= 8, chữ hoa, chữ thường, số, ký tự đặc biệt)
   const hasMinLength = password.length >= 8;
   const hasUpperCase = /[A-Z]/.test(password);
   const hasLowerCase = /[a-z]/.test(password);
@@ -61,6 +77,10 @@ function LoginContent() {
   const strengthScore = [hasMinLength, hasUpperCase, hasLowerCase, hasNumber, hasSpecial].filter(Boolean).length;
   const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
 
+  /**
+   * Xử lý sự kiện gửi biểu mẫu Đăng nhập:
+   * Gọi API `/api/auth/login`, cập nhật AuthContext và điều hướng theo role (`staff`, `admin`/`manager`, hoặc khách hàng).
+   */
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -92,11 +112,15 @@ function LoginContent() {
     }
   };
 
+  /**
+   * Xử lý sự kiện gửi biểu mẫu Đăng ký tài khoản mới:
+   * Kiểm tra độ mạnh mật khẩu và mật khẩu xác nhận trước khi gọi `/api/auth/register`.
+   */
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
-    // Pre-validations
+    // Kiểm tra hợp lệ phía client trước khi gửi request lên server
     if (!hasMinLength || !hasUpperCase || !hasLowerCase || !hasNumber || !hasSpecial) {
       setErrorMsg('Mật khẩu chưa đủ độ mạnh yêu cầu (cần tối thiểu 8 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt)');
       return;
@@ -137,6 +161,7 @@ function LoginContent() {
     }
   };
 
+  // Hiển thị trạng thái chờ chuyển hướng nếu phiên đăng nhập đã tồn tại
   if (user) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center space-y-3">
@@ -149,7 +174,7 @@ function LoginContent() {
   return (
     <div className="min-h-[85vh] flex items-center justify-center px-4 py-16 bg-[#ffffff]">
       <div className="w-full max-w-md bg-white rounded-[12px] p-8 border border-[#dddddd] shadow-sm space-y-6">
-        {/* Brand */}
+        {/* Khu vực thương hiệu và tiêu đề trang */}
         <div className="text-center space-y-2">
           <Link href="/" className="inline-block">
             <span className="font-friem text-3xl tracking-wide text-[#181d26]">
@@ -166,7 +191,7 @@ function LoginContent() {
           </p>
         </div>
 
-        {/* Tab switch */}
+        {/* Thanh chuyển tab giữa Đăng nhập và Đăng ký mới */}
         <div className="flex bg-[#f8fafc] p-1 rounded-[6px] border border-[#dddddd] text-[13px] font-medium">
           <button
             type="button"
@@ -194,6 +219,7 @@ function LoginContent() {
           </button>
         </div>
 
+        {/* Thông báo lỗi xác thực hoặc nhập liệu */}
         {errorMsg && (
           <div className="p-3 bg-[#fff1f2] border border-[#fecdd3] text-[#A30029] text-[13px] rounded-[6px] font-medium flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -201,10 +227,10 @@ function LoginContent() {
           </div>
         )}
 
-        {/* Login Form */}
+        {/* Biểu mẫu Đăng nhập */}
         {mode === 'login' ? (
           <form onSubmit={handleLogin} className="space-y-4 text-[13px]">
-            {/* Honeypot Bot Trap */}
+            {/* Trường bẫy bot (Honeypot) ẩn khỏi người dùng thật */}
             <input
               type="text"
               name="hp_bot_trap"
@@ -262,9 +288,9 @@ function LoginContent() {
             </button>
           </form>
         ) : (
-          /* Register Form */
+          /* Biểu mẫu Đăng ký tài khoản khách hàng mới */
           <form onSubmit={handleRegister} className="space-y-3.5 text-[13px]">
-            {/* Honeypot Bot Trap */}
+            {/* Trường bẫy bot (Honeypot) ẩn khỏi người dùng thật */}
             <input
               type="text"
               name="hp_bot_trap"
@@ -324,7 +350,7 @@ function LoginContent() {
                 </button>
               </div>
 
-              {/* Password Strength Indicator */}
+              {/* Thanh hiển thị mức độ mạnh của mật khẩu theo thời gian thực */}
               {password.length > 0 && (
                 <div className="pt-1.5 space-y-1.5">
                   <div className="flex items-center gap-1.5">
@@ -412,6 +438,10 @@ function LoginContent() {
   );
 }
 
+/**
+ * Component trang /login: bọc LoginContent trong Suspense
+ * để tương thích với hook `useSearchParams()` của Next.js App Router.
+ */
 export default function LoginPage() {
   return (
     <Suspense

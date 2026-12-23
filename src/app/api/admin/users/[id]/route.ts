@@ -1,3 +1,10 @@
+/**
+ * API Route cập nhật và xóa tài khoản nhân sự theo ID (`PATCH` và `DELETE /api/admin/users/[id]`).
+ * Thuộc tính năng Quản lý Tài khoản & Phân quyền của NooNee Food:
+ * chỉ cho phép Tổng quản lý (Admin) chỉnh sửa thông tin, đổi mật khẩu, khóa/mở hoặc xóa tài khoản nhân sự,
+ * đồng thời bảo vệ tài khoản Tổng quản lý khỏi bị khóa, hạ quyền hoặc xóa.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserById, updateInternalUser, deleteInternalUser, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
@@ -5,11 +12,15 @@ import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Cập nhật thông tin tài khoản nội bộ theo `params.id` (họ tên, SĐT, email, vai trò, cơ sở, trạng thái, mật khẩu).
+ */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
+    // Chỉ Tổng quản lý mới có quyền chỉnh sửa tài khoản nhân sự
     const actor = await resolveLiveUser(request);
     if (actor.role !== 'admin') {
       return NextResponse.json(
@@ -30,6 +41,7 @@ export async function PATCH(
 
     const body = await request.json();
 
+    // Bảo vệ an toàn: không cho phép khóa hoặc hạ quyền tài khoản Tổng quản lý
     if (target.role === 'admin') {
       if (body.isActive === false || (body.role && body.role !== 'admin')) {
         return NextResponse.json(
@@ -39,6 +51,7 @@ export async function PATCH(
       }
     }
 
+    // Tổng hợp các trường hợp lệ cần cập nhật sau khi làm sạch dữ liệu
     const updatePayload: {
       fullName?: string;
       phone?: string;
@@ -65,6 +78,7 @@ export async function PATCH(
       updatePayload.email = body.email ? sanitizeText(String(body.email).trim(), 100) : null;
     }
 
+    // Vai trò, cơ sở làm việc và trạng thái khóa/mở chỉ áp dụng cho tài khoản không phải admin
     if (body.role !== undefined && target.role !== 'admin') {
       if (body.role !== 'manager' && body.role !== 'staff') {
         return NextResponse.json({ success: false, message: 'Vai trò không hợp lệ' }, { status: 400 });
@@ -84,6 +98,7 @@ export async function PATCH(
       updatePayload.isActive = Boolean(body.isActive);
     }
 
+    // Chỉ cập nhật mật khẩu khi người dùng nhập mật khẩu mới không rỗng (tối thiểu 6 ký tự)
     if (body.password !== undefined && String(body.password).trim().length > 0) {
       if (String(body.password).trim().length < 6) {
         return NextResponse.json({ success: false, message: 'Mật khẩu mới phải từ 6 ký tự trở lên' }, { status: 400 });
@@ -112,6 +127,9 @@ export async function PATCH(
   }
 }
 
+/**
+ * Xóa tài khoản nhân sự theo `params.id` (chỉ Admin, không cho phép xóa tài khoản Tổng quản lý).
+ */
 export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }
@@ -135,6 +153,7 @@ export async function DELETE(
       return NextResponse.json({ success: false, message: 'Không tìm thấy tài khoản' }, { status: 404 });
     }
 
+    // Chặn xóa tài khoản Tổng quản lý để tránh mất quyền truy cập quản trị hệ thống
     if (target.role === 'admin') {
       return NextResponse.json(
         { success: false, message: 'Không thể xóa tài khoản Tổng quản lý' },

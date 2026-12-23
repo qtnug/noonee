@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Trang Thực đơn (`/menu`) của NooNee Food.
+ * Chức năng:
+ * - Tải danh sách món ăn và danh mục (tận dụng cache `sessionStorage` để hiển thị tức thì và đồng bộ lại từ API).
+ * - Lọc món theo chi nhánh hiện tại, danh mục, trạng thái món nổi bật (`deal`), từ khóa tìm kiếm và sắp xếp (bán chạy, giá tăng/giảm).
+ * - Hỗ trợ khôi phục mã ưu đãi từ URL (`?coupon=...`), hiển thị banner chào mừng khách chưa đăng nhập và phân trang 8 món/trang.
+ */
+
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -22,6 +30,10 @@ import { useBranch } from '@/context/BranchContext';
 
 const ITEMS_PER_PAGE = 8; // 4 cột x 2 dòng = 8 món mỗi trang
 
+/**
+ * Chuẩn hóa và kiểm tra tham số `categoryId` lấy từ URL.
+ * Trả về số nguyên dương hợp lệ hoặc `null` nếu không hợp lệ.
+ */
 function parseValidCategoryId(raw: string | null): number | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -30,6 +42,11 @@ function parseValidCategoryId(raw: string | null): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/**
+ * Thành phần nội dung chính của trang Thực đơn:
+ * đọc query params (`categoryId`, `combo`, `search`, `deal`, `coupon`),
+ * quản lý bộ lọc, tìm kiếm, sắp xếp và phân trang danh sách món ăn.
+ */
 function MenuPageContent() {
   const { user } = useAuth();
   const { currentBranch } = useBranch();
@@ -54,6 +71,7 @@ function MenuPageContent() {
   const [showGuestPrompt, setShowGuestPrompt] = useState(false);
   const [restoredCouponCode, setRestoredCouponCode] = useState<string | null>(null);
 
+  // Hiển thị banner gợi ý đăng nhập nhận ưu đãi cho khách chưa đăng nhập (nếu chưa bấm "Để sau")
   useEffect(() => {
     if (!user) {
       const dismissed = typeof window !== 'undefined' ? sessionStorage.getItem('noonee_dismiss_guest_prompt') : null;
@@ -65,7 +83,7 @@ function MenuPageContent() {
     }
   }, [user]);
 
-  // Optimized DB loading: Instant hydration from client session cache + background revalidation
+  // Tối ưu tải dữ liệu: nạp ngay từ cache sessionStorage phía client và đồng bộ nền từ API
   useEffect(() => {
     try {
       const cachedProd = sessionStorage.getItem('noonee_menu_products');
@@ -77,6 +95,7 @@ function MenuPageContent() {
       }
     } catch (e) { }
 
+    // Gọi song song API lấy danh sách sản phẩm và danh mục mới nhất để cập nhật lại state và cache
     async function loadData() {
       try {
         const [prodRes, catRes] = await Promise.all([
@@ -104,6 +123,7 @@ function MenuPageContent() {
     loadData();
   }, []);
 
+  // Đồng bộ các bộ lọc (danh mục, từ khóa, món nổi bật) khi tham số trên URL thay đổi
   useEffect(() => {
     if (initialCategory) {
       setSelectedCategory(parseValidCategoryId(initialCategory));
@@ -114,6 +134,7 @@ function MenuPageContent() {
     setOnlyDeals(initialDeal);
   }, [initialCategory, initialCombo, initialSearch, initialDeal]);
 
+  // Tự động chọn danh mục Combo khi người dùng truy cập từ đường dẫn có `?combo=true`
   useEffect(() => {
     if (!initialCategory && initialCombo && categories.length > 0) {
       const comboCat = categories.find(
@@ -123,6 +144,7 @@ function MenuPageContent() {
     }
   }, [initialCategory, initialCombo, categories]);
 
+  // Lưu mã ưu đãi từ tham số `?coupon=...` vào localStorage để tự động áp dụng ở bước thanh toán
   useEffect(() => {
     const clean = initialCoupon.trim().toUpperCase();
     if (!clean) return;
@@ -132,16 +154,18 @@ function MenuPageContent() {
     setRestoredCouponCode(clean);
   }, [initialCoupon]);
 
+  // Đếm tổng số món khả dụng tại chi nhánh hiện tại (bao gồm món chung của toàn hệ thống)
   const branchProductsCount = useMemo(() => {
     return products.filter(
       (p) => p.branchId === null || p.branchId === undefined || p.branchId === currentBranch.id
     ).length;
   }, [products, currentBranch.id]);
 
+  // Lọc và sắp xếp danh sách món ăn theo chi nhánh, món nổi bật, danh mục, từ khóa và tiêu chí sắp xếp
   const filteredProducts = useMemo(() => {
     let list = [...products];
 
-    // Branch filter: show dishes for current branch + dishes available at all branches (branchId === null)
+    // Lọc theo chi nhánh: hiển thị món thuộc chi nhánh hiện tại + món dùng chung toàn hệ thống (branchId === null)
     list = list.filter(
       (p) => p.branchId === null || p.branchId === undefined || p.branchId === currentBranch.id
     );
@@ -163,6 +187,7 @@ function MenuPageContent() {
       );
     }
 
+    // Sắp xếp theo lượt bán/độ nổi bật/điểm đánh giá hoặc theo giá bán
     if (sortBy === 'best-seller') {
       list.sort((a, b) => {
         const soldDiff = (b.soldCount || 0) - (a.soldCount || 0);
@@ -181,11 +206,12 @@ function MenuPageContent() {
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / ITEMS_PER_PAGE));
 
-  // Reset page when any filter changes
+  // Đặt lại về trang 1 mỗi khi bất kỳ bộ lọc nào thay đổi
   useEffect(() => {
     setCurrentPage(1);
   }, [selectedCategory, onlyDeals, searchQuery, sortBy, currentBranch.id]);
 
+  // Đảm bảo trang hiện tại không vượt quá tổng số trang sau khi lọc
   useEffect(() => {
     if (currentPage > totalPages && totalPages > 0) {
       setCurrentPage(1);
@@ -193,10 +219,12 @@ function MenuPageContent() {
   }, [filteredProducts.length, totalPages, currentPage]);
 
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+  // Cắt danh sách món ăn thuộc trang hiện tại
   const currentProducts = useMemo(() => {
     return filteredProducts.slice(startIndex, startIndex + ITEMS_PER_PAGE);
   }, [filteredProducts, startIndex]);
 
+  /** Chuyển trang và cuộn mượt lên đầu lưới sản phẩm. */
   const handlePageChange = (page: number) => {
     if (page < 1 || page > totalPages || page === currentPage) return;
     setCurrentPage(page);
@@ -206,7 +234,7 @@ function MenuPageContent() {
     }
   };
 
-  // Track window scroll for back-to-top button
+  // Theo dõi vị trí cuộn cửa sổ để bật/tắt nút cuộn lên đầu trang
   useEffect(() => {
     const handleScroll = () => {
       setShowScrollTop(window.scrollY > 400);
@@ -215,13 +243,14 @@ function MenuPageContent() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  /** Cuộn mượt màn hình lên vị trí đầu trang. */
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <div className="bg-[#FFFAF0] min-h-screen pb-24">
-      {/* Category Header Band */}
+      {/* Dải tiêu đề giới thiệu thực đơn */}
       <div className="bg-gradient-to-b from-[#fff1f2]/60 to-[#FFFAF0] border-b border-[#ebdcd0] py-8 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
@@ -236,6 +265,7 @@ function MenuPageContent() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+        {/* Thông báo mã ưu đãi vừa được khôi phục từ liên kết */}
         {restoredCouponCode && (
           <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
             <div className="flex items-center gap-3">
@@ -267,7 +297,7 @@ function MenuPageContent() {
           </div>
         )}
 
-        {/* Early Login Promotion Banner for Guests (STT 11) */}
+        {/* Banner khuyến khích khách chưa đăng nhập đăng nhập sớm để nhận ưu đãi */}
         {!user && showGuestPrompt && (
           <div className="bg-gradient-to-r from-red-50 via-rose-50 to-amber-50 border border-red-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm animate-in fade-in duration-300">
             <div className="flex items-start sm:items-center gap-3.5">
@@ -306,10 +336,10 @@ function MenuPageContent() {
             </div>
           </div>
         )}
-        {/* Search & Filter Bar */}
+        {/* Thanh tìm kiếm, lọc và sắp xếp món ăn */}
         <div className="bg-white rounded-[10px] border border-[#dddddd] p-5 space-y-4 shadow-xs">
           <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-            {/* Search Input */}
+            {/* Ô nhập từ khóa tìm kiếm món ăn */}
             <div className="relative w-full md:w-96">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9297a0]" />
               <input
@@ -332,7 +362,7 @@ function MenuPageContent() {
               )}
             </div>
 
-            {/* Sort & Quick Deals */}
+            {/* Nút lọc món nổi bật và danh sách chọn kiểu sắp xếp */}
             <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">
               <button
                 onClick={() => setOnlyDeals(!onlyDeals)}
@@ -357,7 +387,7 @@ function MenuPageContent() {
             </div>
           </div>
 
-          {/* Category Horizontal Filter Buttons - Swipable on mobile, Centered on desktop */}
+          {/* Thanh nút lọc theo danh mục (vuốt ngang trên di động, căn giữa trên màn hình lớn) */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 sm:py-2 px-0.5 sm:justify-center sm:flex-wrap border-t border-[#dddddd]">
             <button
               onClick={() => {
@@ -406,7 +436,7 @@ function MenuPageContent() {
           </div>
         </div>
 
-        {/* Product Grid */}
+        {/* Lưới sản phẩm / khung xương chờ tải / trạng thái không tìm thấy món */}
         {isLoading ? (
           <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-6 py-4 sm:py-8">
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
@@ -441,7 +471,7 @@ function MenuPageContent() {
           </div>
         ) : (
           <div id="menu-product-grid" className="scroll-mt-8 space-y-6">
-            {/* Status bar: displaying count and page */}
+            {/* Thanh trạng thái hiển thị trang hiện tại và tổng số món */}
             <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#475569] px-1">
               <span>
                 Hiển thị trang <strong className="text-[#A30029] font-bold">{currentPage}</strong> / {totalPages} (Tổng {filteredProducts.length} món)
@@ -454,7 +484,7 @@ function MenuPageContent() {
               )}
             </div>
 
-            {/* Grid 4 columns x 2 rows (8 items) with smooth filter/page transition */}
+            {/* Lưới 4 cột x 2 dòng (8 món/trang) kèm hiệu ứng chuyển đổi mượt mà */}
             <AnimatePresence mode="wait">
               <motion.div
                 key={`${selectedCategory ?? 'all'}-${onlyDeals}-${sortBy}-${currentPage}-${currentBranch.id}`}
@@ -480,7 +510,7 @@ function MenuPageContent() {
               </motion.div>
             </AnimatePresence>
 
-            {/* Pagination Controls Bar */}
+            {/* Thanh điều hướng phân trang */}
             {totalPages > 1 && (
               <div className="pt-8 pb-2 flex items-center justify-center border-t border-[#dddddd]">
                 <div className="flex items-center gap-1.5 flex-wrap justify-center">
@@ -544,7 +574,7 @@ function MenuPageContent() {
         )}
       </div>
 
-      {/* Floating Scroll To Top Button (Placed on left to avoid Chatbot on right) */}
+      {/* Nút cuộn lên đầu trang (đặt bên trái để tránh đè lên Chatbot ở góc phải) */}
       {showScrollTop && (
         <button
           type="button"
@@ -560,6 +590,10 @@ function MenuPageContent() {
   );
 }
 
+/**
+ * Component trang `/menu` được bọc trong `Suspense` để hỗ trợ `useSearchParams()`
+ * theo yêu cầu của Next.js App Router.
+ */
 export default function MenuPage() {
   return (
     <Suspense fallback={<div className="p-16 text-center text-[14px] text-[#9297a0]">Đang tải thực đơn...</div>}>

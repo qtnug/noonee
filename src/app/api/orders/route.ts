@@ -1,3 +1,9 @@
+/**
+ * API Route quản lý danh sách đơn hàng và tạo đơn hàng giao tận nơi (Online / Đặt nhóm).
+ * Thuộc tính năng Đặt hàng, Thanh toán (SePay / COD / Ví NooNee) và Quản lý đơn hàng của NooNee Food.
+ * - GET: Lấy danh sách đơn hàng theo phân quyền (Admin xem tất cả, Manager/Staff xem theo chi nhánh, Khách chỉ xem đơn của mình).
+ * - POST: Tạo đơn hàng mới với đầy đủ kiểm tra bảo mật, giá gốc từ CSDL, mã giảm giá, phí ship theo khoảng cách và trừ ví.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getOrders,
@@ -28,8 +34,13 @@ import type { Coupon } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * GET /api/orders
+ * Lấy danh sách đơn hàng có hỗ trợ lọc, tìm kiếm, phân trang và phân quyền chặt chẽ theo vai trò người dùng.
+ */
 export async function GET(request: NextRequest) {
   try {
+    // Xác thực phiên người dùng hiện tại từ cookie/token
     let liveUser;
     try {
       liveUser = await resolveLiveUser(request);
@@ -40,6 +51,7 @@ export async function GET(request: NextRequest) {
       throw authErr;
     }
 
+    // Trích xuất các tham số lọc và phân trang từ query string
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
     const search = searchParams.get('search') || undefined;
@@ -54,6 +66,7 @@ export async function GET(request: NextRequest) {
     const rawLimit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!, 10) : NaN;
     const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, rawLimit) : undefined;
 
+    // Xác định phạm vi userId/branchId được phép truy vấn dựa trên vai trò
     let targetUserId: number | undefined;
     const isPersonalLookup = userIdParam && parseInt(userIdParam, 10) === liveUser.id;
 
@@ -63,13 +76,13 @@ export async function GET(request: NextRequest) {
       targetUserId = undefined;
       branchId = liveUser.branchId || 1;
     } else {
-      // Regular customer (or staff viewing personal orders) can only see their own orders
+      // Khách hàng thông thường (hoặc nhân viên đang tra cứu đơn cá nhân) chỉ được xem đơn của chính mình
       targetUserId = liveUser.id;
     }
 
     let orders = await getOrders({ status, search, userId: targetUserId, branchId, orderType, includeItems, page, limit });
 
-    // Staff only sees customer name, delivery address, and partially masked phone number
+    // Nhân viên chỉ được xem tên, địa chỉ giao hàng và số điện thoại đã che bớt ký tự
     if (liveUser.role === 'staff' && !isPersonalLookup) {
       orders = orders.map((o) => ({
         ...o,
@@ -90,8 +103,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * POST /api/orders
+ * Tạo đơn hàng mới (đơn cá nhân hoặc thanh toán đơn đặt nhóm).
+ * Toàn bộ đơn giá, topping, giảm giá, phí vận chuyển và số dư ví đều được tính toán/xác thực lại phía server.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Giới hạn tần suất tạo đơn theo IP (tối đa 15 đơn/phút) để chống spam
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`order:${ip}`, 15, 60000);
     if (!rateCheck.allowed) {
@@ -134,7 +153,7 @@ export async function POST(request: NextRequest) {
       placeId,
     } = body || {};
 
-    // Anti-bot honeypot check (STT 1)
+    // Kiểm tra bẫy chống bot tự động (honeypot)
     if (hp_bot_trap) {
       return NextResponse.json(
         { success: false, message: 'Yêu cầu bị từ chối do phát hiện bot tự động' },
@@ -154,13 +173,13 @@ export async function POST(request: NextRequest) {
     }
     const requestedPaymentMethod = rawPaymentMethod as 'Sepay' | 'COD' | 'Wallet';
 
-    // Use authenticated live user ID directly
+    // Sử dụng trực tiếp ID người dùng đã xác thực từ phiên đăng nhập
     const userId = authUser.id;
     const cleanCustomerName = sanitizeText(customerName, 100);
     const cleanDeliveryAddress = sanitizeText(deliveryAddress, 255);
     const cleanNotes = sanitizeText(notes || '', 400);
 
-    // Authoritative group verification before item validation so group items come from DB
+    // Xác thực đơn nhóm từ CSDL trước khi kiểm tra món ăn để đảm bảo danh sách món lấy từ dữ liệu chuẩn
     let groupDiscountAmount = 0;
     let validatedGroupCode: string | null = null;
     let verifiedGroupMemberCount = 0;
@@ -240,7 +259,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate phone number format (Vietnamese mobile 10 digits)
+    // Kiểm tra định dạng số điện thoại di động Việt Nam (10 chữ số)
     const phoneRegex = /^(0)(3|5|7|8|9)[0-9]{8}$/;
     if (!phoneRegex.test(String(customerPhone).trim())) {
       return NextResponse.json(
@@ -249,7 +268,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // SERVER-SIDE PRICE & BRANCH VALIDATION (C8, H17)
+    // KIỂM TRA GIÁ VÀ CHI NHÁNH PHÍA SERVER (chống giả mạo giá/chi nhánh từ client)
     const targetBranchId = groupBranchId ?? normalizeBranchId(branchId);
     const chosenBranch = getBranchById(targetBranchId);
     const chosenBranchId = chosenBranch.id;
@@ -308,7 +327,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Compute authoritative unit price & formatted toppings string strictly from DB definition
+      // Tính đơn giá chuẩn và chuỗi topping từ định nghĩa gốc trong CSDL
       const requestedToppings = Array.isArray(it.selectedToppings)
         ? it.selectedToppings
         : typeof it.toppings === 'string' && it.toppings.trim() && Array.isArray(dbProduct.toppings)
@@ -338,7 +357,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Always fetch authenticated user spending stats for membership shipping discount parity
+    // Luôn lấy thống kê chi tiêu của người dùng để áp dụng ưu đãi phí giao hàng theo hạng thành viên
     let spendingStats = { totalSpent: 0, orderCount: 0, completedCount: 0 };
     let isFirstPaid = false;
     let dbCoupon: Coupon | null = null;
@@ -378,6 +397,7 @@ export async function POST(request: NextRequest) {
     let validFreeshipCode: string | null = null;
     let freeshipCouponInput: { code: string; discountValue?: number; discountAmount?: number } | null = null;
 
+    // Kiểm tra và tính toán mức giảm từ mã giảm giá món ăn (nếu có)
     if (couponCode) {
       const validation = validateCoupon(
         couponCode,
@@ -404,6 +424,7 @@ export async function POST(request: NextRequest) {
       validCouponCode = validation.coupon ? validation.coupon.code : String(couponCode).toUpperCase();
     }
 
+    // Kiểm tra và tính toán mức giảm từ mã miễn phí vận chuyển (nếu có)
     if (freeshipCouponCode) {
       const freeshipValidation = validateCoupon(
         freeshipCouponCode,
@@ -434,6 +455,7 @@ export async function POST(request: NextRequest) {
       };
     }
 
+    // Tính giảm giá theo số lượng thành viên nếu là đơn đặt nhóm
     if (validatedGroupCode) {
       const groupDisc = calculateGroupDiscount(verifiedGroupMemberCount);
       if (groupDisc.percentage > 0) {
@@ -441,6 +463,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Tính khoảng cách giao hàng và phí ship từ cơ sở đã chọn thông qua Goong/tọa độ
     const distanceResult = await calculateDistanceFromStore({
       placeId: typeof placeId === 'string' && placeId.trim() ? placeId.trim() : undefined,
       address: cleanDeliveryAddress,
@@ -453,6 +476,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Địa chỉ ngoài phạm vi giao hàng' }, { status: 400 });
     }
 
+    // Tổng hợp giá cuối cùng, khấu trừ ưu đãi thành viên, mã giảm giá và số dư ví
     const pricing = calculateOrderPricing({
       subtotal,
       baseShippingFee: distanceResult.shippingFee,
@@ -471,6 +495,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Nếu phương thức hiệu lực đổi thành 'Wallet' (do ví trả đủ 100%), kiểm tra lại điều kiện phương thức thanh toán của coupon
     const effectivePaymentMethodForCoupon =
       Boolean(useWallet) && pricing.isFullyPaidByWallet ? 'Wallet' : requestedPaymentMethod;
 
@@ -511,6 +536,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Sinh mã đơn hàng duy nhất và lưu đơn vào cơ sở dữ liệu
     const orderCode = generateOrderCode();
 
     const order = await createOrder({

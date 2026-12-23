@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Trang quản lý danh mục món ăn trong khu vực Quản trị (Admin) của NooNee Food.
+ * Chức năng chính:
+ * - Hiển thị danh sách danh mục món ăn kèm số lượng món thuộc mỗi danh mục và hỗ trợ tìm kiếm nhanh.
+ * - Thêm mới và chỉnh sửa danh mục (tên, slug tự động sinh từ tên, biểu tượng hiển thị, mô tả).
+ * - Xóa danh mục có hộp thoại xác nhận và cảnh báo khi danh mục đang chứa món ăn.
+ */
+
 import React, { useEffect, useState, useMemo } from 'react';
 import {
   CiCirclePlus as Plus,
@@ -16,6 +24,7 @@ import {
 import { Category, Product } from '@/types';
 import { generateSlug } from '@/lib/utils';
 
+// Danh sách biểu tượng gợi ý để gắn cho từng danh mục món ăn
 const POPULAR_ICONS = [
   { id: 'BowlFood', label: 'Cơm / Bún / Phở' },
   { id: 'Sandwich', label: 'Bánh mì / Ăn nhanh' },
@@ -25,13 +34,17 @@ const POPULAR_ICONS = [
   { id: 'Utensils', label: 'Món ăn chung' },
 ];
 
+/**
+ * Component chính của trang Quản lý danh mục món ăn (`/admin/categories`).
+ * Kết hợp biểu mẫu tạo/sửa danh mục ở cột trái và bảng danh sách danh mục ở cột phải.
+ */
 export default function AdminCategoriesPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Form states
+  // Trạng thái biểu mẫu Thêm mới / Chỉnh sửa danh mục
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -40,10 +53,11 @@ export default function AdminCategoriesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Delete modal state
+  // Trạng thái Modal xác nhận xóa danh mục
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  /** Tải đồng thời danh sách danh mục và danh sách sản phẩm để thống kê số món trên từng danh mục */
   const fetchData = async () => {
     try {
       const [catRes, prodRes] = await Promise.all([
@@ -66,11 +80,12 @@ export default function AdminCategoriesPage() {
     }
   };
 
+  // Tải dữ liệu ban đầu khi trang được mở
   useEffect(() => {
     fetchData();
   }, []);
 
-  // Compute product count per category
+  // Tính bản đồ số lượng món ăn theo từng `categoryId` để hiển thị cột "Số món" và cảnh báo khi xóa
   const productCountMap = useMemo(() => {
     const map: Record<number, number> = {};
     for (const p of products) {
@@ -81,7 +96,7 @@ export default function AdminCategoriesPage() {
     return map;
   }, [products]);
 
-  // Filtered categories
+  // Danh sách danh mục sau khi lọc theo từ khóa tìm kiếm (tên, slug hoặc mô tả)
   const filteredCategories = useMemo(() => {
     if (!searchTerm.trim()) return categories;
     const q = searchTerm.toLowerCase().trim();
@@ -93,7 +108,7 @@ export default function AdminCategoriesPage() {
     );
   }, [categories, searchTerm]);
 
-  // Auto-generate slug when name changes (only in Create mode or when slug hasn't been custom modified)
+  // Tự động tạo đường dẫn URL (slug) theo tên danh mục khi đang ở chế độ Tạo mới
   const handleNameChange = (val: string) => {
     setName(val);
     if (!editingCategory) {
@@ -101,7 +116,7 @@ export default function AdminCategoriesPage() {
     }
   };
 
-  // Switch to edit mode
+  // Chuyển biểu mẫu sang chế độ chỉnh sửa cho danh mục được chọn và cuộn mượt lên đầu trang
   const handleStartEdit = (cat: Category) => {
     setEditingCategory(cat);
     setName(cat.name);
@@ -112,7 +127,7 @@ export default function AdminCategoriesPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Cancel edit mode
+  // Thoát chế độ chỉnh sửa và đưa các trường nhập liệu về mặc định
   const handleCancelEdit = () => {
     setEditingCategory(null);
     setName('');
@@ -122,7 +137,7 @@ export default function AdminCategoriesPage() {
     setMessage(null);
   };
 
-  // Submit create or update
+  // Xử lý submit form để tạo mới (POST) hoặc cập nhật danh mục hiện có (PUT)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -130,6 +145,7 @@ export default function AdminCategoriesPage() {
     setIsSubmitting(true);
     setMessage(null);
 
+    // Fallback tự sinh slug từ tên nếu người dùng để trống ô slug
     const finalSlug = slug.trim() || generateSlug(name.trim());
     const payload = {
       name: name.trim(),
@@ -140,7 +156,7 @@ export default function AdminCategoriesPage() {
 
     try {
       if (editingCategory) {
-        // Update existing category
+        // Cập nhật danh mục đang chỉnh sửa
         const res = await fetch(`/api/categories/${editingCategory.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -155,7 +171,7 @@ export default function AdminCategoriesPage() {
           setMessage({ type: 'error', text: data.message || 'Lỗi khi cập nhật danh mục' });
         }
       } else {
-        // Create new category
+        // Tạo danh mục mới
         const res = await fetch('/api/categories', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -180,7 +196,7 @@ export default function AdminCategoriesPage() {
     }
   };
 
-  // Handle delete category
+  // Xử lý xác nhận xóa danh mục đang chọn và làm mới dữ liệu
   const handleDeleteConfirm = async () => {
     if (!deletingCategory) return;
 
@@ -209,7 +225,7 @@ export default function AdminCategoriesPage() {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Page Header */}
+      {/* Tiêu đề trang và thẻ thống kê tổng số danh mục */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Quản lý danh mục món ăn</h1>
@@ -223,6 +239,7 @@ export default function AdminCategoriesPage() {
         </div>
       </div>
 
+      {/* Thông báo kết quả thao tác thành công / lỗi */}
       {message && (
         <div
           className={`p-3.5 rounded-[8px] border text-[13px] font-medium flex items-center justify-between ${
@@ -245,7 +262,7 @@ export default function AdminCategoriesPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
-        {/* Left Form: Create / Edit Category */}
+        {/* Cột trái: Biểu mẫu Thêm mới / Chỉnh sửa danh mục */}
         <div className="lg:col-span-5 bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] space-y-4 sm:space-y-5 shadow-2xs">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
             <div className="flex items-center gap-2">
@@ -369,14 +386,14 @@ export default function AdminCategoriesPage() {
           </form>
         </div>
 
-        {/* Right Table: Categories List */}
+        {/* Cột phải: Bảng danh sách danh mục hiện có */}
         <div className="lg:col-span-7 bg-white rounded-[10px] border border-[#dddddd] overflow-hidden shadow-2xs space-y-0">
           <div className="p-4 border-b border-[#dddddd] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="font-semibold text-[14px] text-[#181d26]">
               Danh sách hiện có ({filteredCategories.length} danh mục)
             </div>
 
-            {/* Search filter */}
+            {/* Ô tìm kiếm danh mục theo tên, slug hoặc mô tả */}
             <div className="relative w-full sm:w-60">
               <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
               <input
@@ -488,7 +505,7 @@ export default function AdminCategoriesPage() {
         </div>
       </div>
 
-      {/* Delete Confirmation Modal */}
+      {/* Modal xác nhận xóa danh mục (cảnh báo nếu danh mục vẫn còn món ăn) */}
       {deletingCategory && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="bg-white rounded-[12px] max-w-md w-full p-6 space-y-4 border border-[#dddddd] shadow-xl">

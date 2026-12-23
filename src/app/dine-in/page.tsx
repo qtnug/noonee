@@ -1,5 +1,14 @@
 'use client';
 
+/**
+ * Trang Gọi món tại bàn qua mã QR (Dine-in) của NooNee Food.
+ *
+ * Nghiệp vụ chính:
+ * - Đọc tham số cơ sở (`branch`), số bàn (`table`) và mã xác thực (`token`) từ URL QR tại bàn.
+ * - Tải thực đơn theo cơ sở, cấu hình thanh toán VietQR/Sepay và khôi phục đơn tại bàn đang hoạt động (nếu có).
+ * - Cho phép khách chọn món, tùy chọn topping/ghi chú, gửi đơn xuống bếp và theo dõi trạng thái xử lý theo thời gian thực.
+ */
+
 import React, { Suspense, useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -13,6 +22,7 @@ import VietQRCode from '@/components/VietQRCode';
 import { formatVND } from '@/lib/utils';
 import type { Category, Product, ProductTopping, RestaurantTable, OrderStatus } from '@/types';
 
+/** Một dòng món ăn trong giỏ hàng tạm tại bàn (phân biệt theo món, tập topping và ghi chú). */
 interface DineCartLine {
   key: string;
   product: Product;
@@ -21,6 +31,7 @@ interface DineCartLine {
   note: string;
 }
 
+/** Thông tin đơn gọi món tại bàn đang được theo dõi trực tiếp sau khi gửi xuống bếp. */
 interface ActiveDineOrder {
   orderCode: string;
   status: OrderStatus;
@@ -31,6 +42,7 @@ interface ActiveDineOrder {
   items?: { productName: string; quantity: number; price: number; toppings?: string | null; note?: string | null }[];
 }
 
+/** Các bước trạng thái đơn hàng tại bàn hiển thị trên thanh tiến trình 4 bước. */
 const STATUS_STEPS: { key: OrderStatus; label: string }[] = [
   { key: 'Pending', label: 'Chờ xác nhận' },
   { key: 'Processing', label: 'Bếp đang làm' },
@@ -38,20 +50,28 @@ const STATUS_STEPS: { key: OrderStatus; label: string }[] = [
   { key: 'Completed', label: 'Hoàn tất' },
 ];
 
+/**
+ * Nội dung chính của trang gọi món tại bàn.
+ * Quản lý xác thực QR bàn, lọc thực đơn, giỏ hàng tạm và theo dõi đơn hàng trực tiếp.
+ */
 function DineInContent() {
   const sp = useSearchParams();
+  // Chuẩn hóa cơ sở (mặc định cơ sở 1 nếu không phải 2) và khóa lưu đơn theo từng bàn trong sessionStorage
   const branch = Number(sp.get('branch') || 1) === 2 ? 2 : 1;
   const tableParam = (sp.get('table') || '').trim();
   const token = (sp.get('token') || '').trim();
   const storageKey = `noonee_dinein_order_${branch}_${tableParam}`;
 
+  // Trạng thái thông tin bàn hợp lệ và thông báo lỗi khi mã QR không đúng/thiếu
   const [table, setTable] = useState<RestaurantTable | null>(null);
   const [tableErr, setTableErr] = useState<string | null>(null);
+  // Trạng thái danh mục, thực đơn và bộ lọc tìm kiếm món ăn
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCat, setActiveCat] = useState<number | 'all'>('all');
   const [search, setSearch] = useState('');
 
+  // Trạng thái giỏ hàng tạm tại bàn và thông tin gửi đơn
   const [lines, setLines] = useState<DineCartLine[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [guestName, setGuestName] = useState('');
@@ -59,15 +79,16 @@ function DineInContent() {
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'Sepay'>('COD');
   const [submitting, setSubmitting] = useState(false);
 
-  // Dish options drawer
+  // Ngăn kéo chọn tùy chọn món (topping và ghi chú riêng cho từng món)
   const [pickingDish, setPickingDish] = useState<Product | null>(null);
   const [pickedTops, setPickedTops] = useState<ProductTopping[]>([]);
   const [pickedNote, setPickedNote] = useState('');
 
-  // Live tracked order + VietQR config
+  // Đơn hàng đang theo dõi trực tiếp và cấu hình tài khoản ngân hàng hiển thị VietQR
   const [activeOrder, setActiveOrder] = useState<ActiveDineOrder | null>(null);
   const [payCfg, setPayCfg] = useState({ bankName: '', accountNo: '', accountName: '', simulationEnabled: false });
 
+  // Khởi tạo dữ liệu: xác thực QR bàn, tải danh mục/món ăn/cấu hình thanh toán và khôi phục đơn cũ
   useEffect(() => {
     if (!tableParam || !token) {
       setTableErr('Vui lòng quét mã QR tại bàn để bắt đầu gọi món.');
@@ -76,6 +97,7 @@ function DineInContent() {
 
     const init = async () => {
       try {
+        // Gọi song song các API công khai để rút ngắn thời gian mở thực đơn tại bàn
         const [tRes, cRes, pRes, payRes] = await Promise.all([
           fetch(`/api/tables/public?branch=${branch}&table=${encodeURIComponent(tableParam)}&token=${encodeURIComponent(token)}`),
           fetch('/api/categories'),
@@ -95,10 +117,11 @@ function DineInContent() {
         }
         setTable(tData.data);
         if (cData.success) setCategories(cData.data || []);
+        // Chỉ hiển thị các món đang mở bán tại cơ sở hiện tại
         if (pData.success) setProducts((pData.data || []).filter((p: Product) => p.isAvailable));
         if (payData.success && payData.data) setPayCfg(payData.data);
 
-        // Restore active order from sessionStorage if still active
+        // Khôi phục đơn hàng đang hoạt động từ sessionStorage nếu đơn vẫn chưa bị hủy
         const savedCode = sessionStorage.getItem(storageKey);
         if (savedCode) {
           const oRes = await fetch(`/api/dine-in/orders?code=${encodeURIComponent(savedCode)}`);
@@ -116,6 +139,7 @@ function DineInContent() {
     init();
   }, [branch, tableParam, token, storageKey]);
 
+  /** Tải lại trạng thái mới nhất của đơn hàng tại bàn theo mã đơn. */
   const refreshOrder = useCallback(async (code: string) => {
     try {
       const res = await fetch(`/api/dine-in/orders?code=${encodeURIComponent(code)}`);
@@ -124,12 +148,14 @@ function DineInContent() {
     } catch {}
   }, []);
 
+  // Tự động đồng bộ trạng thái đơn hàng mỗi 2,5 giây cho đến khi hoàn tất hoặc bị hủy
   useEffect(() => {
     if (!activeOrder?.orderCode || activeOrder.status === 'Completed' || activeOrder.status === 'Cancelled') return;
     const id = setInterval(() => refreshOrder(activeOrder.orderCode), 2500);
     return () => clearInterval(id);
   }, [activeOrder?.orderCode, activeOrder?.status, refreshOrder]);
 
+  /** Thêm món vào giỏ hàng tạm; gộp số lượng nếu trùng mã món, tập topping và ghi chú. */
   const addLine = (product: Product, toppings: ProductTopping[] = [], note = '') => {
     const topIds = toppings.map((t) => t.id).sort().join(',');
     const key = `${product.id}|${topIds}|${note.trim().toLowerCase()}`;
@@ -144,12 +170,15 @@ function DineInContent() {
     });
   };
 
+  /** Tính đơn giá 1 phần gồm giá gốc của món cộng tổng giá các topping đã chọn. */
   const unitPrice = (l: DineCartLine) =>
     l.product.price + l.selectedToppings.reduce((s, t) => s + (Number(t.price) || 0), 0);
 
+  // Tổng số lượng món và tổng tạm tính trong giỏ hàng tại bàn
   const totalQty = lines.reduce((s, l) => s + l.quantity, 0);
   const totalPrice = lines.reduce((s, l) => s + unitPrice(l) * l.quantity, 0);
 
+  /** Gửi đơn gọi món xuống bếp, lưu mã đơn vào sessionStorage và chuyển sang màn hình theo dõi. */
   const handleSubmit = async () => {
     if (!table || lines.length === 0) return;
     setSubmitting(true);
@@ -175,6 +204,7 @@ function DineInContent() {
       });
       const data = await res.json();
       if (data.success && data.data) {
+        // Lưu mã đơn để nếu khách tải lại trang vẫn giữ nguyên màn hình theo dõi
         sessionStorage.setItem(storageKey, data.data.orderCode);
         setActiveOrder(data.data);
         setLines([]);
@@ -188,6 +218,7 @@ function DineInContent() {
     }
   };
 
+  // Màn hình thông báo lỗi khi thiếu hoặc sai thông tin QR bàn
   if (tableErr) {
     return (
       <div className="min-h-screen bg-[#FFFAF0] flex items-center justify-center p-5">
@@ -200,9 +231,10 @@ function DineInContent() {
     );
   }
 
-  // Live Order Tracking + VietQR View
+  // Màn hình theo dõi đơn hàng trực tiếp và thanh toán VietQR (nếu chọn chuyển khoản Sepay)
   if (activeOrder) {
     const stepIdx = STATUS_STEPS.findIndex((s) => s.key === activeOrder.status);
+    // Chỉ hiển thị mã QR chuyển khoản khi khách chọn Sepay, chưa thanh toán và đơn chưa hủy
     const needsQr = activeOrder.paymentMethod === 'Sepay' && activeOrder.paymentStatus !== 'Paid' && activeOrder.status !== 'Cancelled';
 
     return (
@@ -225,7 +257,7 @@ function DineInContent() {
             </span>
           </div>
 
-          {/* 4-Step Live Progress */}
+          {/* Thanh tiến trình trực tiếp 4 bước xử lý đơn tại bàn */}
           <div className="grid grid-cols-4 gap-1.5 pt-1">
             {STATUS_STEPS.map((st, idx) => {
               const active = idx <= (stepIdx === -1 ? 0 : stepIdx);
@@ -247,7 +279,7 @@ function DineInContent() {
             </div>
           )}
 
-          {/* Ordered Items */}
+          {/* Danh sách món đã đặt trong đơn hiện tại */}
           {activeOrder.items && activeOrder.items.length > 0 && (
             <div className="border-t border-[#f1f5f9] pt-3 space-y-2 text-[13px]">
               {activeOrder.items.map((it, i) => (
@@ -282,6 +314,7 @@ function DineInContent() {
           </div>
         )}
 
+        {/* Cho phép khách bắt đầu lượt gọi món mới sau khi đã gửi đơn hiện tại */}
         <button
           type="button"
           onClick={() => {
@@ -296,13 +329,14 @@ function DineInContent() {
     );
   }
 
-  // Sort categories so Combo giá ưu đãi appears right after "Tất cả"
+  // Sắp xếp danh mục để "Combo giá ưu đãi" hiển thị ngay sau tab "Tất cả"
   const sortedCategories = [...categories].sort((a, b) => {
     const aCombo = a.slug === 'combo-gia-uu-dai' ? 0 : 1;
     const bCombo = b.slug === 'combo-gia-uu-dai' ? 0 : 1;
     return aCombo - bCombo;
   });
 
+  // Lọc danh sách món hiển thị theo danh mục đang chọn và từ khóa tìm kiếm
   const visibleProducts = products.filter((p) => {
     if (activeCat !== 'all' && p.categoryId !== activeCat) return false;
     if (search.trim() && !p.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
@@ -311,7 +345,7 @@ function DineInContent() {
 
   return (
     <div className="min-h-screen bg-[#FFFAF0] pb-28 max-w-md mx-auto">
-      {/* Compact Sticky Table Header */}
+      {/* Header cố định hiển thị cơ sở, số bàn, ô tìm kiếm và bộ lọc danh mục */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#dddddd] px-4 pt-3 pb-2.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <div>
@@ -362,7 +396,7 @@ function DineInContent() {
         </div>
       </header>
 
-      {/* Mobile Compact Menu List */}
+      {/* Danh sách thực đơn tối ưu cho màn hình di động */}
       <div className="p-3.5 space-y-2.5">
         {visibleProducts.map((p) => {
           const itemQty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.quantity, 0);
@@ -409,7 +443,7 @@ function DineInContent() {
         })}
       </div>
 
-      {/* Dish Topping / Note Sheet */}
+      {/* Ngăn kéo chọn topping và ghi chú riêng cho món có tùy chọn */}
       {pickingDish && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center">
           <div className="bg-white rounded-t-[20px] w-full max-w-md p-4 space-y-3.5 max-h-[82vh] overflow-y-auto">
@@ -463,7 +497,7 @@ function DineInContent() {
         </div>
       )}
 
-      {/* Floating Bottom Cart Bar */}
+      {/* Thanh giỏ hàng nổi cố định ở đáy màn hình khi đã chọn ít nhất 1 món */}
       {totalQty > 0 && !cartOpen && (
         <div className="fixed bottom-0 left-0 right-0 z-40 max-w-md mx-auto p-3 bg-gradient-to-t from-[#FFFAF0] via-[#FFFAF0] to-transparent">
           <button
@@ -480,7 +514,7 @@ function DineInContent() {
         </div>
       )}
 
-      {/* Checkout Sheet */}
+      {/* Ngăn kéo xác nhận gọi món, ghi chú bếp và chọn phương thức thanh toán */}
       {cartOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
           <div className="bg-white rounded-t-[20px] w-full max-w-md p-4 space-y-3.5 max-h-[88vh] overflow-y-auto">
@@ -597,6 +631,10 @@ function DineInContent() {
   );
 }
 
+/**
+ * Component trang `/dine-in` mặc định.
+ * Bọc `DineInContent` trong `Suspense` để sử dụng `useSearchParams()` đúng chuẩn Next.js App Router.
+ */
 export default function DineInPage() {
   return (
     <Suspense fallback={<div className="min-h-screen bg-[#FFFAF0] p-8 text-center text-[13px] text-[#41454d]">Đang mở thực đơn tại bàn...</div>}>

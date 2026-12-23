@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Context hệ thống thông báo nổi (Toast Notification) cho toàn bộ ứng dụng NooNee Food.
+ * Chức năng chính:
+ * - Cung cấp các hàm hiển thị thông báo nhanh (`showToast`, `success`, `error`, `info`).
+ * - Hỗ trợ tiêu đề tùy chọn, thời gian tự động đóng và nút hành động (action button).
+ * - Hiển thị tối đa 4 thông báo chồng lên nhau ở góc trên bên phải màn hình.
+ */
+
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import {
   CiCircleCheck as CheckCircle2,
@@ -9,11 +17,13 @@ import {
   CiExport as ExternalLink,
 } from 'react-icons/ci';
 
+/** Nút hành động đi kèm bên trong thông báo toast */
 export interface ToastAction {
   label: string;
   onClick: () => void;
 }
 
+/** Cấu trúc dữ liệu của một thông báo toast đang hiển thị */
 export interface ToastItem {
   id: string;
   type?: 'success' | 'error' | 'info';
@@ -23,6 +33,7 @@ export interface ToastItem {
   action?: ToastAction;
 }
 
+/** Giao diện các hàm kích hoạt thông báo của ToastContext */
 interface ToastContextType {
   showToast: (toast: Omit<ToastItem, 'id'>) => void;
   success: (message: string, action?: ToastAction, title?: string) => void;
@@ -32,19 +43,22 @@ interface ToastContextType {
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
+/** Provider quản lý hàng đợi toast và render giao diện vùng thông báo nổi */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  /** Xóa một thông báo khỏi danh sách hiển thị theo id */
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  /** Tạo và hiển thị một thông báo mới, tự động đóng sau `duration` ms (nếu duration > 0) */
   const showToast = useCallback(
     ({ type = 'success', title, message, duration = 3500, action }: Omit<ToastItem, 'id'>) => {
       const id = 'toast_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
       const newToast: ToastItem = { id, type, title, message, duration, action };
 
-      setToasts((prev) => [...prev.slice(-3), newToast]); // Keep max 4 toasts at a time
+      setToasts((prev) => [...prev.slice(-3), newToast]); // Giới hạn hiển thị tối đa 4 thông báo cùng lúc
 
       if (duration > 0) {
         setTimeout(() => {
@@ -55,6 +69,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [removeToast]
   );
 
+  /** Hiển thị thông báo thành công (màu xanh lá) */
   const success = useCallback(
     (message: string, action?: ToastAction, title?: string) => {
       showToast({ type: 'success', title, message, action });
@@ -62,6 +77,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  /** Hiển thị thông báo lỗi (màu đỏ hồng) */
   const error = useCallback(
     (message: string, title?: string) => {
       showToast({ type: 'error', title, message });
@@ -69,6 +85,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
+  /** Hiển thị thông báo thông tin (màu vàng hổ phách) */
   const info = useCallback(
     (message: string, action?: ToastAction, title?: string) => {
       showToast({ type: 'info', title, message, action });
@@ -80,7 +97,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ showToast, success, error, info }}>
       {children}
 
-      {/* Floating Toasts Viewport */}
+      {/* Vùng hiển thị danh sách thông báo nổi ở góc trên bên phải */}
       <div
         aria-live="assertive"
         className="fixed top-4 right-4 sm:top-5 sm:right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
@@ -100,7 +117,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   : 'bg-white/95 text-[#0f172a] border-[#fed7aa] shadow-amber-500/10'
               }`}
             >
-              {/* Icon */}
+              {/* Biểu tượng trạng thái thông báo */}
               <div className="shrink-0 mt-0.5">
                 {isSuccess && (
                   <div className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
@@ -119,7 +136,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              {/* Text content */}
+              {/* Nội dung tiêu đề, thông điệp và nút hành động (nếu có) */}
               <div className="flex-1 min-w-0 pr-1">
                 {t.title && (
                   <h4 className="text-[13px] font-bold leading-tight mb-0.5 text-[#0f172a]">
@@ -147,7 +164,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              {/* Close Button */}
+              {/* Nút đóng thông báo thủ công */}
               <button
                 type="button"
                 onClick={() => removeToast(t.id)}
@@ -164,6 +181,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Hook truy cập ToastContext; bắt buộc phải được gọi bên trong ToastProvider */
 export function useToast() {
   const context = useContext(ToastContext);
   if (!context) {

@@ -1,9 +1,20 @@
+/**
+ * Route handler cho API xóa thành viên khỏi phòng đặt đơn nhóm (Group Order).
+ * Hỗ trợ trưởng nhóm xóa thành viên hoặc thành viên tự rời khỏi nhóm (tùy quy tắc trong `removeGroupMember`).
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getGroupOrderByCode, removeGroupMember, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 
+// Luôn chạy động để kiểm tra phiên đăng nhập và trạng thái thành viên hiện tại
 export const dynamic = 'force-dynamic';
 
+/**
+ * Xử lý yêu cầu POST `/api/group/[code]/members`:
+ * - Xác thực người dùng (`resolveLiveUser`).
+ * - Kiểm tra người gửi thuộc phòng nhóm và khớp `requesterMemberId` (nếu có).
+ * - Gọi `removeGroupMember` để xóa thành viên `memberIdToRemove` khỏi nhóm.
+ */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> }
@@ -17,6 +28,7 @@ export async function POST(
       );
     }
 
+    // Xác thực tài khoản đang hoạt động
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -27,6 +39,7 @@ export async function POST(
       throw authErr;
     }
 
+    // Parse dữ liệu JSON đầu vào
     let body: any;
     try {
       body = await request.json();
@@ -40,6 +53,7 @@ export async function POST(
       return NextResponse.json({ success: false, message: 'Không tìm thấy nhóm đặt đơn này' }, { status: 404 });
     }
 
+    // Xác minh người gửi là thành viên trong nhóm và không giả mạo ID thành viên yêu cầu
     const requester = group.members.find(m => m.userId === authUser.id);
     if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) {
       return NextResponse.json({ success: false, message: 'Không có quyền xóa thành viên' }, { status: 403 });
@@ -52,6 +66,7 @@ export async function POST(
       );
     }
 
+    // Thực hiện xóa thành viên và món của thành viên đó trong DB
     const res = await removeGroupMember(code, String(memberIdToRemove), requester.id);
     if (!res.success) {
       const status = res.notFound ? 404 : res.status || 400;

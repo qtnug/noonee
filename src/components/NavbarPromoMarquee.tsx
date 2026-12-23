@@ -1,18 +1,31 @@
 'use client';
 
+/**
+ * Component thanh chạy chữ khuyến mãi (marquee) trên thanh điều hướng của NooNee Food.
+ * Hiển thị các mã giảm giá (VIETQR20, NOONEE10K), ưu đãi đơn nhóm và chính sách freeship,
+ * hỗ trợ bấm sao chép mã nhanh và tự ẩn ở khu vực quản trị hoặc đặt món tại bàn.
+ */
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { CiShoppingTag, CiCircleCheck } from 'react-icons/ci';
 
+/**
+ * Thanh thông báo khuyến mãi chạy ngang nằm phía trên Navbar.
+ * Quản lý trạng thái mã vừa được sao chép để hiển thị phản hồi trực quan cho người dùng.
+ */
 export default function NavbarPromoMarquee() {
   const pathname = usePathname();
+  // Lưu mã khuyến mãi vừa sao chép để hiển thị nhãn "Đã chép" tạm thời
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
+  // Ẩn thanh khuyến mãi trên các trang quản trị (/admin) và đặt món tại bàn (/dine-in)
   if (pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in')) {
     return null;
   }
 
+  // Sao chép mã khuyến mãi vào clipboard và tự ẩn thông báo sau 2,5 giây
   const handleCopy = (code: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -21,9 +34,10 @@ export default function NavbarPromoMarquee() {
     setTimeout(() => setCopiedCode(null), 2500);
   };
 
+  // Cụm nội dung khuyến mãi được nhân đôi khi render để tạo vòng lặp chạy chữ liên tục không bị ngắt quãng
   const promoItems = (
     <div className="flex items-center gap-6 sm:gap-9 shrink-0 pr-6 sm:pr-9">
-      {/* 1. Voucher VietQR */}
+      {/* 1. Mã giảm giá thanh toán VietQR */}
       <div className="inline-flex items-center gap-1.5">
         <span className="inline-flex items-center gap-0.5 bg-white/20 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full uppercase tracking-wider">
           <CiShoppingTag className="w-3 h-3" />
@@ -50,7 +64,7 @@ export default function NavbarPromoMarquee() {
 
       <span className="text-white/40 text-[10px] select-none">✦</span>
 
-      {/* 2. Đơn nhóm */}
+      {/* 2. Ưu đãi đặt đơn nhóm */}
       <Link
         href="/group"
         className="inline-flex items-center gap-1.5 hover:opacity-90 transition group cursor-pointer"
@@ -68,7 +82,7 @@ export default function NavbarPromoMarquee() {
 
       <span className="text-white/40 text-[10px] select-none">✦</span>
 
-      {/* 3. Freeship 120k */}
+      {/* 3. Chính sách miễn phí vận chuyển từ 120k */}
       <Link
         href="/menu"
         className="inline-flex items-center gap-1.5 hover:opacity-90 transition group cursor-pointer"
@@ -83,7 +97,7 @@ export default function NavbarPromoMarquee() {
 
       <span className="text-white/40 text-[10px] select-none">✦</span>
 
-      {/* 4. Voucher 10K */}
+      {/* 4. Mã giảm giá 10K cho đơn từ 60K */}
       <div className="inline-flex items-center gap-1.5">
         <span className="inline-flex items-center gap-0.5 bg-white/20 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full uppercase tracking-wider">
           <CiShoppingTag className="w-3 h-3" />
@@ -110,7 +124,7 @@ export default function NavbarPromoMarquee() {
 
       <span className="text-white/40 text-[10px] select-none">✦</span>
 
-      {/* 5. Đơn nhóm share link */}
+      {/* 5. Kêu gọi tạo phòng đặt đơn nhóm qua link chia sẻ */}
       <Link
         href="/group"
         className="inline-flex items-center gap-1.5 hover:opacity-90 transition group cursor-pointer"
@@ -126,10 +140,12 @@ export default function NavbarPromoMarquee() {
   );
 
   return (
+    /* Khung thanh marquee cố định chiều cao, nền gradient đỏ thương hiệu */
     <div
       className="weather-marquee w-full bg-gradient-to-r from-[#7a001e] via-[#A30029] to-[#7a001e] text-white overflow-hidden select-none border-b border-[#5c0017]/40 relative z-30 shadow-xs h-[28px] sm:h-[30px] flex items-center"
       title="Rê chuột để tạm dừng"
     >
+      {/* Dải chạy chữ nhân đôi promoItems để cuộn vô tận, tạm dừng khi rê chuột */}
       <div
         className="flex w-max animate-marquee hover:[animation-play-state:paused] text-[11px] sm:text-[12px] items-center cursor-default"
         style={{ animationDuration: '65s' }}

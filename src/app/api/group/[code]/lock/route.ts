@@ -1,9 +1,19 @@
+/**
+ * Route handler cho API khóa (chốt đơn) hoặc mở khóa phòng đặt đơn nhóm (Group Order).
+ * Chỉ trưởng nhóm (host) mới có quyền thực hiện thao tác này.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getGroupOrderByCode, lockGroupOrder, unlockGroupOrder, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
 
+// Luôn chạy động trên server để kiểm tra quyền và trạng thái khóa mới nhất
 export const dynamic = 'force-dynamic';
 
+/**
+ * Xử lý yêu cầu POST `/api/group/[code]/lock`:
+ * - Xác thực người dùng (`resolveLiveUser`) và đối chiếu `hostUserId` của phòng nhóm.
+ * - Hỗ trợ `action: 'unlock'` để mở lại cho chọn món, mặc định là `'lock'` để chốt đơn thanh toán.
+ */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> }
@@ -17,6 +27,7 @@ export async function POST(
       );
     }
 
+    // Xác thực tài khoản đang hoạt động
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -27,6 +38,7 @@ export async function POST(
       throw authErr;
     }
 
+    // Kiểm tra nhóm tồn tại và xác minh người gọi chính là trưởng nhóm
     const group = await getGroupOrderByCode(code);
     if (!group) {
       return NextResponse.json(
@@ -38,6 +50,7 @@ export async function POST(
       return NextResponse.json({ success: false, message: 'Chỉ trưởng nhóm có quyền này' }, { status: 403 });
     }
 
+    // Đọc body tùy chọn (cho phép gọi POST không có body khi mặc định là chốt đơn)
     let body: any = {};
     const rawBody = await request.text();
     if (rawBody.trim()) {
@@ -51,6 +64,7 @@ export async function POST(
     const action = body?.action || 'lock';
     const requesterMemberId = group.members.find(m => m.userId === authUser.id && m.isHost)?.id;
 
+    // Xử lý mở khóa phòng nhóm để các thành viên tiếp tục thêm/sửa món
     if (action === 'unlock') {
       const res = await unlockGroupOrder(code, requesterMemberId, authUser.id);
       if (!res.success) {
@@ -67,6 +81,7 @@ export async function POST(
       });
     }
 
+    // Mặc định: khóa/chốt đơn nhóm để trưởng nhóm tiến hành thanh toán
     const res = await lockGroupOrder(code, requesterMemberId, authUser.id);
     if (!res.success) {
       const status = res.notFound ? 404 : res.status || 400;

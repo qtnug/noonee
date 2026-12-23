@@ -1,20 +1,34 @@
 'use client';
 
+/**
+ * Component chọn cơ sở phục vụ (BranchSelector) của hệ thống NooNee Food.
+ * Cho phép khách hàng xem chi nhánh đang được chọn và chuyển đổi nhanh giữa các cơ sở
+ * thông qua popover dropdown có hiệu ứng đóng/mở mượt mà.
+ */
+
 import React, { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useBranch } from '@/context/BranchContext';
 import { CiLocationOn, CiCircleChevDown } from 'react-icons/ci';
 
+/**
+ * Thuộc tính đầu vào cho component BranchSelector.
+ */
 interface BranchSelectorProps {
+  /** Kích thước thu gọn (dùng cho thanh điều hướng hoặc không gian hẹp). */
   compact?: boolean;
 }
 
+/**
+ * Hiển thị nút chọn cơ sở hiện tại và danh sách chi nhánh trong dropdown.
+ * Lấy trạng thái và hàm cập nhật chi nhánh từ `BranchContext`.
+ */
 export default function BranchSelector({ compact = false }: BranchSelectorProps) {
   const { currentBranch, allBranches, selectBranch } = useBranch();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdown on outside click
+  // Tự động đóng dropdown khi người dùng nhấn chuột ra ngoài vùng component
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -27,7 +41,7 @@ export default function BranchSelector({ compact = false }: BranchSelectorProps)
 
   return (
     <div className="relative inline-block text-left" ref={dropdownRef}>
-      {/* Trigger Button - Just address and icon */}
+      {/* Nút kích hoạt dropdown: hiển thị biểu tượng định vị và tên viết tắt cơ sở hiện tại */}
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
@@ -49,7 +63,7 @@ export default function BranchSelector({ compact = false }: BranchSelectorProps)
         />
       </button>
 
-      {/* Popover Dropdown - Only 2 branch buttons with address */}
+      {/* Hộp thoại thả xuống: hiển thị danh sách các cơ sở kèm địa chỉ chi tiết */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -60,6 +74,7 @@ export default function BranchSelector({ compact = false }: BranchSelectorProps)
             className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-[280px] sm:w-[320px] bg-white rounded-xl shadow-xl border border-gray-200 p-2 z-50 space-y-2"
           >
             {allBranches.map((branch) => {
+              // Xác định chi nhánh đang được chọn để tô nổi bật đường viền và nền
               const isSelected = branch.id === currentBranch.id;
 
               return (
@@ -67,6 +82,7 @@ export default function BranchSelector({ compact = false }: BranchSelectorProps)
                   key={branch.id}
                   type="button"
                   onClick={() => {
+                    // Cập nhật chi nhánh toàn cục và đóng dropdown ngay sau khi chọn
                     selectBranch(branch.id);
                     setIsOpen(false);
                   }}

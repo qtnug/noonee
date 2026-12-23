@@ -1,3 +1,11 @@
+/**
+ * Các hàm xử lý nghiệp vụ giỏ hàng thuần túy phía máy chủ (không phụ thuộc trực tiếp vào kết nối DB)
+ * dùng cho đồng bộ giỏ hàng, gộp giỏ hàng khi đăng nhập và phục hồi dữ liệu giỏ hàng của NooNee Food.
+ * Chức năng chính:
+ * - Đối chiếu topping và giá món theo danh sách sản phẩm chuẩn từ DB (chống giả mạo giá từ client).
+ * - Lọc món đang mở bán tại đúng cơ sở (`branchId`), giới hạn số dòng và số lượng tối đa.
+ * - Gộp giỏ hàng đã lưu của tài khoản với giỏ hàng khách vãng lai.
+ */
 import type { CartItem, Product, ProductTopping } from '../types/index.ts';
 import {
   generateCartItemId,
@@ -6,6 +14,7 @@ import {
   normalizeBranchId,
 } from './cartUtils.ts';
 
+/** Cấu trúc gọn nhẹ của một dòng giỏ hàng khi lưu trữ trong SQL Server */
 export interface StoredCartItem {
   cartItemId: string;
   productId: number;
@@ -14,9 +23,15 @@ export interface StoredCartItem {
   note: string;
 }
 
+/** Số dòng tối đa cho phép trong một giỏ hàng */
 export const MAX_CART_LINES = 100;
+/** Số lượng tối đa cho phép trên mỗi dòng món ăn */
 export const MAX_ITEM_QUANTITY = 99;
 
+/**
+ * Lọc danh sách topping hợp lệ thuộc về món ăn `product`, loại bỏ trùng lặp
+ * và luôn lấy tên/giá chuẩn từ bản ghi sản phẩm trên server (bỏ qua giá client gửi).
+ */
 export function pickValidToppings(product: Product, rawToppings: unknown): ProductTopping[] {
   if (!Array.isArray(rawToppings) || rawToppings.length === 0) return [];
   const available = Array.isArray(product.toppings) ? product.toppings : [];
@@ -35,13 +50,15 @@ export function pickValidToppings(product: Product, rawToppings: unknown): Produ
   return picked;
 }
 
+/** Ép số lượng món ăn về số nguyên hợp lệ trong khoảng `[1, MAX_ITEM_QUANTITY]` */
 export function clampCartQuantity(raw: unknown): number {
   const n = Math.floor(Number(raw) || 1);
   return Math.max(1, Math.min(MAX_ITEM_QUANTITY, n));
 }
 
 /**
- * Pure sanitizer: validates incoming cart lines against an authoritative products array for branchId.
+ * Bộ lọc thuần túy: kiểm tra và chuẩn hóa các dòng giỏ hàng client gửi lên dựa theo danh sách sản phẩm chuẩn cho `branchId`.
+ * Tự động loại bỏ món không tồn tại/ngừng bán/sai cơ sở và gộp các dòng trùng khóa.
  */
 export function sanitizeIncomingCartFromProducts(
   rawItems: unknown,
@@ -58,6 +75,7 @@ export function sanitizeIncomingCartFromProducts(
     const r = raw as any;
     const productId = Number(r.productId ?? r.product?.id);
     const product = productMap.get(productId);
+    // Chỉ giữ món tồn tại, đang mở bán và phục vụ ở đúng cơ sở
     if (!product || !product.isAvailable || !isProductAvailableAtBranch(product, branchId)) {
       continue;
     }
@@ -67,6 +85,7 @@ export function sanitizeIncomingCartFromProducts(
     const quantity = clampCartQuantity(r.quantity);
     const cartItemId = generateCartItemId(productId, toppings, note);
 
+    // Gộp dòng trùng khóa (cùng món + topping + ghi chú) và giới hạn số lượng tối đa
     const existing = merged.get(cartItemId);
     if (existing) {
       existing.quantity = Math.min(MAX_ITEM_QUANTITY, existing.quantity + quantity);
@@ -98,7 +117,7 @@ export function mergeStoredCarts(
 }
 
 /**
- * Pure hydration: converts StoredCartItem[] into CartItem[] using an authoritative products array.
+ * Phục hồi thuần túy: chuyển đổi `StoredCartItem[]` từ DB thành `CartItem[]` đầy đủ thông tin món và giá mới nhất
  */
 export function hydrateCartFromProducts(
   stored: StoredCartItem[],

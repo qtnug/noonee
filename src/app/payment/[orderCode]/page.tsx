@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Trang thanh toán đơn hàng theo mã (PaymentPage).
+ * Thuộc tính năng: Thanh toán VietQR, theo dõi trạng thái thanh toán theo thời gian thực
+ * và hỗ trợ hủy đơn chưa thanh toán để khôi phục lại giỏ hàng/mã giảm giá cho khách hàng (NooNee Food).
+ */
+
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -18,6 +24,11 @@ import { formatVND } from '@/lib/utils';
 import { useCart } from '@/context/CartContext';
 import { useAuth } from '@/context/AuthContext';
 
+/**
+ * Component trang thanh toán đơn hàng bằng mã VietQR.
+ * - Tự động tải cấu hình tài khoản ngân hàng và kiểm tra trạng thái thanh toán định kỳ mỗi 2 giây.
+ * - Chặn nút Back của trình duyệt khi đơn chưa thanh toán để tự động hủy đơn và trả lại món vào giỏ hàng.
+ */
 export default function PaymentPage() {
   const params = useParams();
   const router = useRouter();
@@ -26,8 +37,10 @@ export default function PaymentPage() {
   const { restoreCart } = useCart();
   const { getAuthHeader } = useAuth();
 
+  // Trạng thái đơn hàng và tải dữ liệu ban đầu
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  // Cấu hình tài khoản ngân hàng nhận thanh toán và cờ giả lập thanh toán (nếu bật)
   const [paymentConfig, setPaymentConfig] = useState<{
     bankName: string;
     accountNo: string;
@@ -40,12 +53,15 @@ export default function PaymentPage() {
     simulationEnabled: false,
   });
   const [loadingPaymentConfig, setLoadingPaymentConfig] = useState(true);
+  // Trạng thái đã thanh toán, modal chúc mừng và đếm ngược chuyển trang
   const [isPaid, setIsPaid] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [countdown, setCountdown] = useState(3);
+  // Cờ chống bấm hủy nhiều lần đồng thời (kết hợp ref để đọc giá trị mới nhất trong listener popstate)
   const [isCancelling, setIsCancelling] = useState(false);
   const cancellingRef = useRef(false);
 
+  // Tải cấu hình thanh toán VietQR từ máy chủ khi vào trang
   useEffect(() => {
     let isMounted = true;
     fetch('/api/payment-config', { cache: 'no-store' })
@@ -70,10 +86,12 @@ export default function PaymentPage() {
     };
   }, []);
 
+  // Theo dõi trạng thái đơn hàng theo thời gian thực để phát hiện thanh toán thành công
   useEffect(() => {
     let isMounted = true;
     let pollInterval: NodeJS.Timeout | null = null;
 
+    // Hàm gọi API lấy thông tin đơn hàng mới nhất (tắt cache trình duyệt)
     async function checkStatus() {
       try {
         const res = await fetch(`/api/orders/${orderCode}?t=${Date.now()}`, {
@@ -83,6 +101,7 @@ export default function PaymentPage() {
         const data = await res.json();
         if (data.success && data.data && isMounted) {
           setOrder(data.data);
+          // Nếu đơn đã chuyển sang Paid thì dừng polling và bật modal thông báo thành công
           if (data.data.paymentStatus === 'Paid') {
             setIsPaid(true);
             setShowSuccessModal(true);
@@ -96,13 +115,13 @@ export default function PaymentPage() {
       return false;
     }
 
-    // Initial check
+    // Kiểm tra trạng thái lần đầu ngay khi mở trang
     (async () => {
       await checkStatus();
       if (isMounted) setLoading(false);
     })();
 
-    // Poll payment status every 2 seconds
+    // Hỏi trạng thái thanh toán định kỳ mỗi 2 giây cho đến khi hoàn tất
     pollInterval = setInterval(async () => {
       const done = await checkStatus();
       if (done && pollInterval) {
@@ -116,7 +135,7 @@ export default function PaymentPage() {
     };
   }, [orderCode]);
 
-  // Countdown timer to auto-redirect after payment success
+  // Bộ đếm ngược tự động chuyển hướng sang trang chi tiết đơn hàng sau khi thanh toán thành công
   useEffect(() => {
     if (!showSuccessModal) return;
 
@@ -134,11 +153,12 @@ export default function PaymentPage() {
     return () => clearInterval(timer);
   }, [showSuccessModal, orderCode, router]);
 
+  // Chuyển thẳng đến trang theo dõi đơn hàng khi người dùng bấm nút trước khi hết đếm ngược
   const handleGoToOrder = () => {
     router.push(`/orders/${orderCode}?paymentSuccess=true`);
   };
 
-  // Intercept browser back button to auto-cancel and restore cart (STT 14 & 15)
+  // Chặn nút Quay lại (Back) của trình duyệt để tự động hủy đơn chưa thanh toán và khôi phục giỏ hàng
   useEffect(() => {
     if (!order || isPaid || order.paymentStatus === 'Paid') return;
 
@@ -156,8 +176,13 @@ export default function PaymentPage() {
     };
   }, [order, isPaid]);
 
+  /**
+   * Hủy đơn hàng chưa thanh toán hiện tại và khôi phục toàn bộ món ăn, topping, ghi chú
+   * cùng mã giảm giá (nếu có) về lại giỏ hàng để khách chọn lại.
+   */
   const handleCancelAndReturnToCart = async () => {
     if (!order || cancellingRef.current) return;
+    // Nếu đơn đã thanh toán thì điều hướng về trang chi tiết thay vì hủy
     if (order.paymentStatus === 'Paid') {
       router.push(`/orders/${orderCode}`);
       return;
@@ -166,7 +191,7 @@ export default function PaymentPage() {
     cancellingRef.current = true;
     setIsCancelling(true);
     try {
-      // 1. Fetch genuine products to rebuild complete CartItem objects
+      // 1. Lấy danh sách sản phẩm gốc từ DB để dựng lại đầy đủ đối tượng CartItem (ảnh, slug, danh sách topping)
       let dbProducts: any[] = [];
       try {
         const prodRes = await fetch('/api/products?limit=200');
@@ -178,10 +203,11 @@ export default function PaymentPage() {
         console.error('Failed to fetch products for restore:', err);
       }
 
-      // 2. Map order.items back to CartItem[]
+      // 2. Chuyển đổi từng dòng order.items ngược lại thành định dạng CartItem[]
       const restoredItems: CartItem[] = (order.items || []).map((it) => {
         const dbProd = dbProducts.find((p) => p.id === it.productId);
         const selectedToppings: any[] = [];
+        // Khớp tên topping đã lưu dưới dạng chuỗi với danh sách topping của sản phẩm
         if (it.toppings && Array.isArray(dbProd?.toppings)) {
           for (const top of dbProd.toppings) {
             if (typeof it.toppings === 'string' && it.toppings.includes(top.name)) {
@@ -214,17 +240,17 @@ export default function PaymentPage() {
         };
       });
 
-      // 3. Put items back in cart
+      // 3. Đưa các món đã khôi phục trở lại CartContext
       if (restoredItems.length > 0) {
         restoreCart(restoredItems);
       }
 
-      // 4. Restore voucher if there was one applied to this order
+      // 4. Lưu lại mã giảm giá (nếu đơn hàng có áp dụng) vào localStorage để trang giỏ hàng tự điền lại
       if (order.couponCode) {
         localStorage.setItem('noonee_restored_coupon', order.couponCode);
       }
 
-      // 5. Cancel the unpaid order on server
+      // 5. Gửi yêu cầu hủy đơn hàng chưa thanh toán lên máy chủ
       await fetch(`/api/orders/${orderCode}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
@@ -240,6 +266,7 @@ export default function PaymentPage() {
     }
   };
 
+  // Trạng thái đang tải thông tin đơn hàng
   if (loading) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
@@ -249,6 +276,7 @@ export default function PaymentPage() {
     );
   }
 
+  // Giao diện báo lỗi khi không tìm thấy đơn hàng theo mã
   if (!order) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-4">
@@ -270,7 +298,7 @@ export default function PaymentPage() {
   return (
     <div className="bg-white min-h-screen py-10">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 space-y-6">
-        {/* Header */}
+        {/* Tiêu đề trang, nút quay lại và tổng số tiền cần thanh toán */}
         <div className="flex items-center justify-between pb-4 border-b border-[#dddddd]">
           <div className="flex items-center gap-3">
             <button
@@ -297,7 +325,7 @@ export default function PaymentPage() {
           </div>
         </div>
 
-        {/* Main VietQR Component */}
+        {/* Thành phần hiển thị mã QR thanh toán VietQR chính */}
         <VietQRCode
           orderCode={order.orderCode}
           amount={order.totalAmount}
@@ -313,7 +341,7 @@ export default function PaymentPage() {
           }}
         />
 
-        {/* Cancel & Restore Cart Action Card (only if unpaid) */}
+        {/* Thẻ thao tác hủy đơn & hoàn lại giỏ hàng (chỉ hiển thị khi đơn chưa thanh toán) */}
         {!isPaid && order.paymentStatus !== 'Paid' && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 bg-[#f8fafc] border border-[#dddddd] rounded-[10px]">
             <div className="text-[13px] text-[#41454d] space-y-0.5">
@@ -340,7 +368,7 @@ export default function PaymentPage() {
           </div>
         )}
 
-        {/* Order Item Preview */}
+        {/* Danh sách xem trước các món ăn và địa chỉ giao hàng của đơn */}
         <div className="bg-white rounded-[10px] p-6 border border-[#dddddd] space-y-3 shadow-xs">
           <h3 className="text-[12px] font-semibold uppercase text-[#A30029] tracking-wider">
             Món ăn trong đơn hàng
@@ -362,7 +390,7 @@ export default function PaymentPage() {
         </div>
       </div>
 
-      {/* Payment Success Celebratory Modal */}
+      {/* Modal chúc mừng khi hệ thống ghi nhận thanh toán thành công */}
       {showSuccessModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white rounded-[12px] max-w-sm w-full p-6 text-center shadow-xl border border-[#dddddd] space-y-4">

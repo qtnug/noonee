@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Trang Khiếu nại & Chăm sóc khách hàng thuộc khu vực quản trị NooNee Food.
+ * Tiếp nhận các tin nhắn hỗ trợ và khiếu nại từ khách hàng theo mã đơn hàng hoặc phiên hỗ trợ,
+ * gom nhóm hội thoại, lọc các trường hợp có khiếu nại và cho phép quản trị viên phản hồi gần như thời gian thực (polling).
+ */
+
 import React, { useState, useEffect } from 'react';
 import {
   CiWarning as AlertTriangle,
@@ -11,15 +17,23 @@ import {
 import { SupportMessage } from '@/types';
 import { formatDate } from '@/lib/utils';
 
+/**
+ * Component trang quản trị Khiếu nại & Chăm sóc khách hàng.
+ */
 export default function AdminSupportPage() {
+  // Danh sách toàn bộ tin nhắn hỗ trợ, mã hội thoại đang chọn và trạng thái giao diện
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedOrder, setSelectedOrder] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'complaints' | 'resolved'>('all');
+  // Điều khiển chuyển đổi giữa danh sách và khung chat trên màn hình nhỏ (mobile)
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
 
+  /**
+   * Gọi API `/api/support` để lấy danh sách tin nhắn hỗ trợ mới nhất.
+   */
   const fetchMessages = async () => {
     try {
       const res = await fetch('/api/support');
@@ -34,13 +48,14 @@ export default function AdminSupportPage() {
     }
   };
 
+  // Tải tin nhắn ban đầu và tự động làm mới định kỳ mỗi 4 giây
   useEffect(() => {
     fetchMessages();
     const interval = setInterval(fetchMessages, 4000);
     return () => clearInterval(interval);
   }, []);
 
-  // Group messages by orderCode
+  // Gom nhóm các tin nhắn theo mã đơn hàng (`orderCode`), mặc định `'GENERAL'` cho hỗ trợ chung
   const orderGroups: { [key: string]: SupportMessage[] } = {};
   messages.forEach((m) => {
     const key = m.orderCode || 'GENERAL';
@@ -50,7 +65,7 @@ export default function AdminSupportPage() {
 
   const groupKeys = Object.keys(orderGroups);
 
-  // Auto-select first order group if none selected
+  // Tự động chọn nhóm hội thoại đầu tiên nếu chưa có hội thoại nào được chọn
   useEffect(() => {
     if (!selectedOrder && groupKeys.length > 0) {
       setSelectedOrder(groupKeys[0]);
@@ -60,6 +75,9 @@ export default function AdminSupportPage() {
   const activeMessages = selectedOrder ? orderGroups[selectedOrder] || [] : [];
   const currentOrderHasComplaint = activeMessages.some((m) => m.isComplaint);
 
+  /**
+   * Gửi tin nhắn phản hồi với vai trò quản trị viên (`senderRole: 'admin'`) cho hội thoại đang chọn.
+   */
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!replyText.trim() || !selectedOrder) return;
@@ -89,6 +107,7 @@ export default function AdminSupportPage() {
     }
   };
 
+  // Lọc danh sách nhóm hội thoại theo tab bộ lọc hiện tại (tất cả / có khiếu nại / đã giải quyết)
   const filteredGroupKeys = groupKeys.filter((key) => {
     const msgs = orderGroups[key];
     if (filterType === 'complaints') {
@@ -102,7 +121,7 @@ export default function AdminSupportPage() {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Header */}
+      {/* Tiêu đề trang và nút làm mới danh sách tin nhắn */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Khiếu nại & Chăm sóc khách hàng</h1>
@@ -120,7 +139,7 @@ export default function AdminSupportPage() {
         </button>
       </div>
 
-      {/* Filter tabs */}
+      {/* Các tab lọc hội thoại theo trạng thái khiếu nại */}
       <div className="flex flex-wrap gap-2">
         <button
           onClick={() => setFilterType('all')}
@@ -144,9 +163,9 @@ export default function AdminSupportPage() {
         </button>
       </div>
 
-      {/* Main chat layout */}
+      {/* Bố cục khung chat chính: danh sách hội thoại bên trái và chi tiết tin nhắn bên phải */}
       <div className="grid grid-cols-1 lg:grid-cols-12 bg-white rounded-[10px] border border-[#dddddd] overflow-hidden min-h-[520px]">
-        {/* Left column: List of conversations */}
+        {/* Cột trái: Danh sách đơn hàng / khách hàng cần hỗ trợ */}
         <div className={`${mobileView === 'chat' ? 'hidden lg:flex' : 'flex'} lg:col-span-4 border-r border-[#dddddd] flex-col`}>
           <div className="p-3.5 border-b border-[#dddddd] bg-[#f8fafc] text-[13px] font-semibold text-[#181d26]">
             Danh sách đơn hàng cần hỗ trợ
@@ -210,11 +229,11 @@ export default function AdminSupportPage() {
           </div>
         </div>
 
-        {/* Right column: Chat messages & Reply */}
+        {/* Cột phải: Khung hiển thị luồng tin nhắn và biểu mẫu phản hồi */}
         <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-8 flex-col justify-between`}>
           {selectedOrder ? (
             <>
-              {/* Chat Header */}
+              {/* Tiêu đề khung chat kèm nút quay lại trên thiết bị di động */}
               <div className="p-3.5 sm:p-4 border-b border-[#dddddd] bg-[#f8fafc] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
@@ -250,7 +269,7 @@ export default function AdminSupportPage() {
                 </div>
               </div>
 
-              {/* Message List */}
+              {/* Danh sách tin nhắn giữa khách hàng và quản trị viên */}
               <div className="flex-1 p-6 overflow-y-auto space-y-4 max-h-[420px]">
                 {activeMessages.map((m) => {
                   const isAdmin = m.senderRole === 'admin';
@@ -289,7 +308,7 @@ export default function AdminSupportPage() {
                 })}
               </div>
 
-              {/* Reply Form */}
+              {/* Biểu mẫu nhập và gửi tin nhắn phản hồi cho khách hàng */}
               <form onSubmit={handleSendReply} className="p-4 border-t border-[#dddddd] bg-[#f8fafc] flex gap-2">
                 <input
                   type="text"

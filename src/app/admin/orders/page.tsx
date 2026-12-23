@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Quản lý đơn hàng (Admin Orders) của NooNee Food.
+ * Chức năng: Cho phép nhân viên/quản lý theo dõi đơn hàng theo kênh (Online / Tại bàn QR-POS),
+ * tìm kiếm, lọc theo trạng thái bếp & chi nhánh, cập nhật trạng thái thanh toán/chế biến,
+ * hủy đơn kèm tự động hoàn tiền vào ví ảo và xem chi tiết món trong modal.
+ */
+
 import React, { useEffect, useState } from 'react';
 import {
   CiShoppingBasket as ShoppingBag,
@@ -17,27 +24,36 @@ import { formatVND, formatDate, maskPhoneNumber } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 
+/**
+ * Component trang quản lý toàn bộ đơn hàng trong khu vực Admin.
+ */
 export default function AdminOrdersPage() {
+  // Kiểm tra vai trò `staff` để ẩn/che bớt số điện thoại khách hàng theo chính sách bảo mật
   const { isStaff } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
+  // Bộ lọc kênh đặt hàng, trạng thái bếp, chi nhánh và từ khóa tìm kiếm
   const [channelFilter, setChannelFilter] = useState<'all' | 'online' | 'dinein'>('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const { adminBranch: branchFilter } = useAdminBranch();
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  // Phân trang phía client (10 đơn hàng mỗi trang)
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  // Order Detail Modal state
+  // Trạng thái Modal xem chi tiết đơn hàng
   const [detailModalOrder, setDetailModalOrder] = useState<Order | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  // Cancellation Modal state
+  // Trạng thái Modal xác nhận hủy đơn & nhập lý do hủy
   const [cancelModalOrder, setCancelModalOrder] = useState<Order | null>(null);
   const [cancelReasonInput, setCancelReasonInput] = useState('');
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
 
+  /**
+   * Mở modal chi tiết đơn hàng; nếu danh sách món chưa được tải sẵn thì gọi `/api/orders/[orderCode]` để bổ sung.
+   */
   const openOrderDetail = async (order: Order) => {
     setDetailModalOrder(order);
     if (!order.items || order.items.length === 0) {
@@ -56,6 +72,9 @@ export default function AdminOrdersPage() {
     }
   };
 
+  /**
+   * Tải danh sách đơn hàng từ `/api/orders` theo các bộ lọc đang chọn (loại bỏ dấu `#` ở đầu mã đơn khi tìm kiếm).
+   */
   const fetchOrders = async () => {
     try {
       const query = new URLSearchParams();
@@ -77,20 +96,26 @@ export default function AdminOrdersPage() {
     }
   };
 
+  // Đưa về trang 1 và tải lại danh sách khi bộ lọc hoặc từ khóa tìm kiếm thay đổi
   useEffect(() => {
     setCurrentPage(1);
     fetchOrders();
   }, [statusFilter, channelFilter, branchFilter, searchQuery]);
 
+  // Tính tổng số trang và cắt danh sách đơn hàng cho trang hiện tại
   const totalPages = Math.max(1, Math.ceil(orders.length / pageSize));
   const paginatedOrders = orders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const [updatingCode, setUpdatingCode] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  /**
+   * Cập nhật trạng thái bếp hoặc trạng thái thanh toán của đơn hàng qua API `PATCH /api/orders/[orderCode]`.
+   * Áp dụng cập nhật lạc quan (optimistic update) trước trên UI rồi đồng bộ lại từ server.
+   */
   const handleStatusChange = async (orderCode: string, newStatus: string, newPaymentStatus?: string) => {
     setUpdatingCode(orderCode);
-    // Optimistic update
+    // Cập nhật lạc quan trên giao diện để phản hồi tức thì
     setOrders((prev) =>
       prev.map((o) =>
         o.orderCode === orderCode
@@ -133,6 +158,9 @@ export default function AdminOrdersPage() {
     }
   };
 
+  /**
+   * Xác nhận hủy đơn hàng kèm lý do bắt buộc; backend sẽ tự hoàn tiền vào ví nếu đơn đã thanh toán.
+   */
   const handleConfirmCancel = async () => {
     if (!cancelModalOrder) return;
     if (!cancelReasonInput.trim()) {
@@ -175,7 +203,7 @@ export default function AdminOrdersPage() {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Header */}
+      {/* Tiêu đề trang và nút làm mới danh sách */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Quản lý đơn hàng</h1>
@@ -193,7 +221,7 @@ export default function AdminOrdersPage() {
         </button>
       </div>
 
-      {/* Channel Separation Tabs: Online vs Restaurant Dine-in */}
+      {/* Các tab phân tách kênh đặt hàng: Tất cả / Online / Tại nhà hàng (QR / POS) */}
       <div className="flex flex-wrap items-center gap-2">
         {[
           { key: 'all' as const, label: 'Tất cả kênh' },
@@ -215,9 +243,9 @@ export default function AdminOrdersPage() {
         ))}
       </div>
 
-      {/* Filters Bar */}
+      {/* Thanh công cụ tìm kiếm và lọc trạng thái bếp */}
       <div className="bg-white p-3.5 sm:p-4 rounded-[10px] border border-[#dddddd] flex flex-col md:flex-row gap-3 sm:gap-4 items-stretch md:items-center justify-between">
-        {/* Search */}
+        {/* Ô nhập từ khóa tìm kiếm */}
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-[#9297a0] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -229,7 +257,7 @@ export default function AdminOrdersPage() {
           />
         </div>
 
-        {/* Status Pills */}
+        {/* Nhóm nút lọc theo trạng thái xử lý của đơn hàng */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full md:w-auto pb-1 md:pb-0">
           {[
             { key: 'all', label: 'Tất cả' },
@@ -254,7 +282,7 @@ export default function AdminOrdersPage() {
         </div>
       </div>
 
-      {/* Orders Table */}
+      {/* Bảng danh sách đơn hàng và thanh phân trang */}
       <div className="bg-white rounded-[10px] border border-[#dddddd] overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-[13px] text-[#9297a0]">Đang tải...</div>
@@ -496,7 +524,7 @@ export default function AdminOrdersPage() {
               </tbody>
             </table>
 
-            {/* Pagination Controls (STT 16) */}
+            {/* Điều khiển phân trang danh sách đơn hàng */}
             {orders.length > 0 && (
               <div className="px-6 py-4 border-t border-[#dddddd] bg-[#f8fafc] flex flex-col sm:flex-row items-center justify-between gap-3 text-[13px] text-[#41454d]">
                 <div>
@@ -544,7 +572,7 @@ export default function AdminOrdersPage() {
         )}
       </div>
 
-      {/* Floating Action Toast Notification */}
+      {/* Thông báo toast nổi ở góc dưới bên phải khi thao tác thành công/thất bại */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#181d26] text-white px-4 py-3 rounded-[8px] shadow-lg flex items-center gap-2.5 text-[13px] animate-bounce">
           <CheckCircle2 className="w-4 h-4 text-[#39bf45]" />
@@ -552,7 +580,7 @@ export default function AdminOrdersPage() {
         </div>
       )}
 
-      {/* Cancellation Modal */}
+      {/* Modal xác nhận hủy đơn hàng và nhập lý do */}
       {cancelModalOrder && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-[12px] shadow-xl border border-[#dddddd] max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150">
@@ -576,7 +604,7 @@ export default function AdminOrdersPage() {
               </button>
             </div>
 
-            {/* Refund info notice */}
+            {/* Khối thông báo chính sách hoàn tiền ví ảo hoặc hoàn voucher khi hủy đơn */}
             {cancelModalOrder.paymentStatus === 'Paid' ? (
               <div className="p-3.5 bg-[#f0fdf4] border border-[#bbf7d0] rounded-[8px] text-[13px] text-[#166534] space-y-1">
                 <div className="font-semibold flex items-center gap-1.5">
@@ -592,7 +620,7 @@ export default function AdminOrdersPage() {
               </div>
             )}
 
-            {/* Reason input */}
+            {/* Ô nhập lý do hủy đơn hiển thị cho khách hàng */}
             <div className="space-y-2">
               <label className="text-[13px] font-semibold text-[#181d26] block">
                 Lí do hủy đơn <span className="text-[#A30029]">*</span>
@@ -609,7 +637,7 @@ export default function AdminOrdersPage() {
                 className="w-full p-3 text-[13px] bg-white border border-[#dddddd] rounded-[6px] focus:outline-none focus:border-[#A30029] focus:ring-1 focus:ring-[#A30029] text-[#181d26]"
               />
 
-              {/* Quick tags */}
+              {/* Các mẫu lý do gợi ý chọn nhanh */}
               <div className="space-y-1.5">
                 <span className="text-[11px] text-[#9297a0] font-medium block">Gợi ý nhanh:</span>
                 <div className="flex flex-wrap gap-1.5">
@@ -642,7 +670,7 @@ export default function AdminOrdersPage() {
               </div>
             )}
 
-            {/* Buttons */}
+            {/* Hàng nút đóng / xác nhận hủy đơn */}
             <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#dddddd]">
               <button
                 type="button"
@@ -672,7 +700,7 @@ export default function AdminOrdersPage() {
         </div>
       )}
 
-      {/* Order Detail Modal (Keeps Staff/Manager/Admin inside Admin Workspace) */}
+      {/* Modal xem chi tiết đơn hàng (giữ Staff/Manager/Admin thao tác ngay trong không gian Admin) */}
       {detailModalOrder && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
@@ -701,7 +729,7 @@ export default function AdminOrdersPage() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 text-[13px]">
-              {/* Customer & Delivery Info */}
+              {/* Thông tin người nhận, SĐT (che một phần nếu là staff), địa chỉ và ghi chú */}
               <div className="p-4 rounded-[8px] bg-[#f8fafc] border border-[#dddddd] space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -728,7 +756,7 @@ export default function AdminOrdersPage() {
                 )}
               </div>
 
-              {/* Ordered Dishes */}
+              {/* Danh sách món ăn đã đặt kèm topping và ghi chú món */}
               <div className="space-y-2">
                 <h4 className="font-semibold text-[#181d26]">Danh sách món đặt</h4>
                 {loadingDetail ? (
@@ -751,7 +779,7 @@ export default function AdminOrdersPage() {
                           const parsed = JSON.parse(it.toppings);
                           if (Array.isArray(parsed)) parsedTops = parsed;
                         } catch {
-                          // plain text fallback
+                          // Dự phòng khi chuỗi topping là văn bản thường thay vì JSON
                         }
                       }
                       return (
@@ -786,7 +814,7 @@ export default function AdminOrdersPage() {
                 )}
               </div>
 
-              {/* Totals */}
+              {/* Tổng hợp phí giao hàng, giảm giá và thành tiền cuối cùng */}
               <div className="pt-2 border-t border-[#dddddd] space-y-1">
                 {detailModalOrder.shippingFee ? (
                   <div className="flex justify-between text-[#41454d]">

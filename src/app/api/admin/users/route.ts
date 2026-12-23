@@ -1,3 +1,9 @@
+/**
+ * API Route quản lý tài khoản nhân sự nội bộ (`GET` và `POST /api/admin/users`).
+ * Thuộc tính năng Quản lý Tài khoản & Phân quyền của NooNee Food:
+ * chỉ cho phép Tổng quản lý (Admin) xem danh sách và cấp tài khoản mới cho Quản lý (manager) hoặc Nhân viên (staff).
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getInternalUsers, getUserByUsername, createUser, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
@@ -5,6 +11,9 @@ import { sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Lấy toàn bộ danh sách tài khoản nội bộ trong hệ thống (chỉ dành cho Tổng quản lý).
+ */
 export async function GET(request: NextRequest) {
   try {
     const actor = await resolveLiveUser(request);
@@ -32,8 +41,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * Tạo tài khoản nhân sự mới (Quản lý hoặc Nhân viên) gắn với cơ sở 1 hoặc cơ sở 2.
+ * Kiểm tra chặt chẽ định dạng tên đăng nhập, độ dài mật khẩu, vai trò hợp lệ và tránh trùng lặp.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Chỉ Tổng quản lý mới có quyền mở tài khoản nội bộ mới
     const actor = await resolveLiveUser(request);
     if (actor.role !== 'admin') {
       return NextResponse.json(
@@ -42,6 +56,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Chuẩn hóa và làm sạch thông tin tài khoản đầu vào
     const body = await request.json();
     const rawUsername = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
@@ -51,6 +66,7 @@ export async function POST(request: NextRequest) {
     const role = body.role === 'manager' ? 'manager' : body.role === 'staff' ? 'staff' : null;
     const branchId = Number(body.branchId);
 
+    // Kiểm tra tên đăng nhập, mật khẩu, họ tên, vai trò và mã cơ sở
     if (!rawUsername || rawUsername.length < 3 || !/^[a-z0-9_.-]+$/.test(rawUsername)) {
       return NextResponse.json(
         { success: false, message: 'Tên đăng nhập tối thiểu 3 ký tự (chỉ gồm chữ thường, số, dấu gạch dưới hoặc dấu chấm)' },
@@ -86,6 +102,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Đảm bảo tên đăng nhập chưa tồn tại trong cơ sở dữ liệu
     const existing = await getUserByUsername(rawUsername);
     if (existing) {
       return NextResponse.json(

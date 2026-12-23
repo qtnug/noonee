@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component ngăn kéo giỏ hàng trượt ngang (CartDrawer) của NooNee Food.
+ * Hiển thị nhanh các món đang có trong giỏ hàng, thông tin topping, ghi chú từng món,
+ * cơ sở giao hàng hiện tại và cho phép tăng/giảm số lượng, xóa món hoặc chuyển sang trang thanh toán.
+ */
+
 import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -15,11 +21,16 @@ import { useCart } from '@/context/CartContext';
 import { useBranch } from '@/context/BranchContext';
 import { formatVND } from '@/lib/utils';
 
+/**
+ * Ngăn kéo giỏ hàng toàn cục, tự động ẩn trên các trang quản trị (/admin)
+ * và trang gọi món tại bàn bằng QR (/dine-in).
+ */
 export default function CartDrawer() {
   const pathname = usePathname();
   const { cart, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, totalPrice, totalItems } = useCart();
   const { currentBranch } = useBranch();
 
+  // Khóa cuộn trang nền (body) khi ngăn kéo giỏ hàng đang mở và khôi phục khi đóng/unmount
   useEffect(() => {
     if (isCartOpen) {
       const prevOverflow = document.body.style.overflow;
@@ -30,6 +41,7 @@ export default function CartDrawer() {
     }
   }, [isCartOpen]);
 
+  // Không hiển thị ngăn kéo giỏ hàng trong khu vực quản trị hoặc đặt món tại bàn
   if (pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in')) {
     return null;
   }
@@ -38,7 +50,7 @@ export default function CartDrawer() {
     <AnimatePresence>
       {isCartOpen && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          {/* Backdrop */}
+          {/* Lớp nền mờ phía sau ngăn kéo; nhấn vào để đóng giỏ hàng */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -56,7 +68,7 @@ export default function CartDrawer() {
               transition={{ type: 'spring', damping: 30, stiffness: 320 }}
               className="w-screen max-w-md bg-white border-l border-[#dddddd] shadow-2xl flex flex-col pointer-events-auto"
             >
-              {/* Header */}
+              {/* Phần đầu ngăn kéo: tiêu đề số lượng món và nút đóng */}
               <div className="h-14 sm:h-16 px-4 sm:px-6 border-b border-[#dddddd] flex items-center justify-between bg-white">
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="w-5 h-5 text-[#A30029]" />
@@ -74,7 +86,7 @@ export default function CartDrawer() {
                 </button>
               </div>
 
-              {/* Active Branch Notice */}
+              {/* Thông báo cơ sở giao hàng đang hoạt động */}
               <div className="bg-[#FFFAF0] px-4 py-2 border-b border-[#ebdcd0] flex items-center gap-1.5 text-[12px] text-gray-700">
                 <span className="w-2 h-2 rounded-full bg-[#A30029] shrink-0" />
                 <span className="truncate">
@@ -82,7 +94,7 @@ export default function CartDrawer() {
                 </span>
               </div>
 
-              {/* Body Items */}
+              {/* Phần thân ngăn kéo: trạng thái giỏ hàng trống hoặc danh sách món đã chọn */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-6 divide-y divide-[#dddddd]">
                 {cart.length === 0 ? (
                   <motion.div
@@ -129,7 +141,7 @@ export default function CartDrawer() {
                               {item.product.name}
                             </h4>
 
-                            {/* Toppings Badges */}
+                            {/* Nhãn danh sách topping đi kèm (nếu có) */}
                             {item.selectedToppings && item.selectedToppings.length > 0 && (
                               <div className="flex flex-wrap gap-1 text-[11px] text-[#41454d]">
                                 {item.selectedToppings.map((t) => (
@@ -143,7 +155,7 @@ export default function CartDrawer() {
                               </div>
                             )}
 
-                            {/* Item Note */}
+                            {/* Ghi chú riêng của khách hàng cho món ăn */}
                             {item.note && (
                               <p className="text-[11px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 line-clamp-1 italic">
                                 &quot;{item.note}&quot;
@@ -154,7 +166,7 @@ export default function CartDrawer() {
                               {formatVND(item.itemPrice || item.product.price)}
                             </p>
 
-                            {/* Quantity Controls */}
+                            {/* Bộ điều khiển tăng/giảm số lượng và nút xóa món khỏi giỏ */}
                             <div className="flex items-center gap-2 pt-1">
                               <div className="flex items-center border border-[#dddddd] rounded-[6px] bg-white h-7 px-1">
                                 <button
@@ -194,7 +206,7 @@ export default function CartDrawer() {
                 )}
               </div>
 
-              {/* Footer Checkout */}
+              {/* Phần chân ngăn kéo: tổng tiền tạm tính và các nút điều hướng tới giỏ hàng/thanh toán */}
               {cart.length > 0 && (
                 <div className="p-4 sm:p-6 border-t border-[#dddddd] bg-[#f8fafc] space-y-3 sm:space-y-4">
                   <div className="space-y-1.5 text-[13px]">

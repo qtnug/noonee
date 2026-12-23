@@ -1,11 +1,20 @@
+/**
+ * @fileoverview API Route quản lý mã giảm giá và mã miễn phí vận chuyển (`/api/coupons`) cho NooNee Food.
+ * Hỗ trợ lấy danh sách mã khuyến mãi (`GET`), tạo mã mới (`POST` - quản trị viên) và xóa mã (`DELETE` - quản trị viên).
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRandomCouponCode } from '@/lib/coupons';
 import { getCoupons, createCoupon, deleteCoupon, isDatabaseError } from '@/lib/db';
 import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 import { Coupon } from '@/types';
 
+// Tắt cache tĩnh để luôn đọc danh sách mã ưu đãi và lượt sử dụng mới nhất
 export const dynamic = 'force-dynamic';
 
+/**
+ * Lấy danh sách mã giảm giá từ SQL Server.
+ * Hỗ trợ query params: `active=true` (chỉ lấy mã đang kích hoạt) và `type` (`food_discount` | `freeship`).
+ */
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -32,8 +41,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * Tạo mã giảm giá mới và lưu vào SQL Server (chỉ dành cho quản trị viên).
+ * Tự động sinh mã ngẫu nhiên nếu không nhập, hỗ trợ mã giảm phần trăm, giảm tiền cố định hoặc freeship 100%.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Kiểm tra quyền quản trị viên trước khi tạo mã khuyến mãi
     try {
       await resolveLiveAdmin(request);
     } catch (authErr) {
@@ -60,16 +74,18 @@ export async function POST(request: NextRequest) {
       couponType,
     } = body;
 
-    // Generate code if not provided or requested random
+    // Tự động sinh mã ngẫu nhiên nếu bỏ trống, hoặc chuẩn hóa chữ in hoa
     if (!code || code.trim() === '') {
       code = generateRandomCouponCode();
     } else {
       code = code.trim().toUpperCase();
     }
 
+    // Cho phép giá trị giảm = 0 riêng cho loại mã miễn phí giao hàng 100% (freeship)
     const numericDiscount = Number(discountValue) || 0;
     const isFullFreeship = couponType === 'freeship' && numericDiscount === 0;
 
+    // Kiểm tra tên mã và giá trị giảm hợp lệ
     if (!name || numericDiscount < 0 || (!isFullFreeship && numericDiscount <= 0)) {
       return NextResponse.json(
         { success: false, message: 'Vui lòng nhập đầy đủ tên mã và giá trị giảm hợp lệ' },
@@ -77,6 +93,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Khởi tạo đối tượng Coupon hoàn chỉnh kèm mô tả và nhãn hiển thị (badge) mặc định
     const newCoupon: Coupon = {
       code,
       name: name.trim(),
@@ -127,8 +144,12 @@ export async function POST(request: NextRequest) {
   }
 }
 
+/**
+ * Xóa một mã giảm giá theo query param `code` (chỉ dành cho quản trị viên).
+ */
 export async function DELETE(request: NextRequest) {
   try {
+    // Kiểm tra quyền quản trị viên trước khi xóa mã
     try {
       await resolveLiveAdmin(request);
     } catch (authErr) {
@@ -141,6 +162,7 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const code = searchParams.get('code');
 
+    // Bắt buộc phải truyền mã ưu đãi cần xóa
     if (!code) {
       return NextResponse.json(
         { success: false, message: 'Mã ưu đãi không hợp lệ' },

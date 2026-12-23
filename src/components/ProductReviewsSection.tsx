@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component khu vực đánh giá món ăn trên trang chi tiết sản phẩm của NooNee Food.
+ * Hiển thị điểm trung bình, biểu đồ phân bổ số sao, danh sách nhận xét xác thực
+ * và biểu mẫu gửi/cập nhật đánh giá (chỉ mở cho khách đã có đơn hoàn thành chứa món đó).
+ */
+
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   CiStar as Star,
@@ -13,11 +19,15 @@ import { Review } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 
+/** Props đầu vào cho khu vực đánh giá sản phẩm. */
 interface ProductReviewsSectionProps {
   productId: number;
   productName: string;
 }
 
+/**
+ * Hiển thị tổng quan đánh giá thực khách và xử lý gửi/cập nhật nhận xét cho một món ăn.
+ */
 export default function ProductReviewsSection({
   productId,
   productName,
@@ -27,7 +37,9 @@ export default function ProductReviewsSection({
   const [averageRating, setAverageRating] = useState<number>(5.0);
   const [total, setTotal] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  // Trạng thái xác nhận khách hàng đã có đơn hàng hoàn tất chứa món này hay chưa
   const [hasOrdered, setHasOrdered] = useState(false);
+  // Đánh giá trước đó của chính người dùng hiện tại (nếu có, để cho phép chỉnh sửa)
   const [userReview, setUserReview] = useState<Review | null>(null);
 
   const [rating, setRating] = useState<number>(5);
@@ -35,6 +47,7 @@ export default function ProductReviewsSection({
   const [submitting, setSubmitting] = useState(false);
   const [submitMsg, setSubmitMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // Tải danh sách đánh giá, điểm trung bình và quyền đánh giá của người dùng hiện tại từ API
   const loadReviews = useCallback(async () => {
     try {
       const headers = getAuthHeader ? getAuthHeader() : {};
@@ -46,6 +59,7 @@ export default function ProductReviewsSection({
         setTotal(data.data.total || 0);
         setHasOrdered(Boolean(data.data.hasOrdered));
         setUserReview(data.data.userReview || null);
+        // Nếu người dùng đã đánh giá trước đó thì điền sẵn số sao và nội dung vào form
         if (data.data.userReview) {
           setRating(data.data.userReview.rating);
           setComment(data.data.userReview.comment);
@@ -58,10 +72,12 @@ export default function ProductReviewsSection({
     }
   }, [productId, getAuthHeader]);
 
+  // Tải lại đánh giá khi đổi món hoặc người dùng đăng nhập/đăng xuất
   useEffect(() => {
     loadReviews();
   }, [loadReviews, user?.id]);
 
+  // Kiểm tra dữ liệu hợp lệ và gửi đánh giá mới hoặc cập nhật lên server
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitMsg(null);
@@ -96,6 +112,7 @@ export default function ProductReviewsSection({
     }
   };
 
+  // Thống kê số lượng và phần trăm theo từng mức 5 -> 1 sao
   const starCounts = [5, 4, 3, 2, 1].map((s) => {
     const count = reviews.filter((r) => Math.round(r.rating) === s).length;
     const percentage = total > 0 ? Math.round((count / total) * 100) : 0;
@@ -104,7 +121,7 @@ export default function ProductReviewsSection({
 
   return (
     <div className="bg-white rounded-[12px] p-6 sm:p-10 border border-[#dddddd] space-y-8 shadow-xs">
-      {/* Header & Rating Summary */}
+      {/* Tiêu đề & bảng điểm đánh giá trung bình */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-[#dddddd] gap-4">
         <div>
           <div className="flex items-center gap-2">
@@ -145,7 +162,7 @@ export default function ProductReviewsSection({
         </div>
       </div>
 
-      {/* Verified-buyer review form or eligibility notice */}
+      {/* Biểu mẫu gửi đánh giá cho khách đã hoàn tất đơn hoặc thông báo điều kiện đánh giá */}
       {user ? (
         hasOrdered ? (
           <form onSubmit={handleSubmit} className="bg-[#f8fafc] border border-[#dddddd] rounded-[10px] p-5 space-y-3.5">
@@ -200,6 +217,7 @@ export default function ProductReviewsSection({
         )
       ) : null}
 
+      {/* Hiển thị trạng thái đang tải, trạng thái trống hoặc danh sách đánh giá kèm thanh phân bổ sao */}
       {loading ? (
         <div className="py-12 text-center text-[#9297a0] text-[13px] flex items-center justify-center gap-2">
           <Loader2 className="w-5 h-5 animate-spin text-[#A30029]" />

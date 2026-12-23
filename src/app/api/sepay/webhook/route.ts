@@ -1,17 +1,32 @@
+/**
+ * API Route tiếp nhận Webhook thông báo biến động số dư từ cổng thanh toán SePay.
+ * Thuộc tính năng Thanh toán tự động qua VietQR của NooNee Food.
+ * - POST: Xác thực API key theo timing-safe, lọc giao dịch tiền vào, đối chiếu tài khoản thụ hưởng,
+ *         tách mã đơn hàng (`NOONEE...`), kiểm tra số tiền và đánh dấu đơn hàng đã thanh toán.
+ */
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { parseOrderCodeFromMemo } from '@/lib/sepay';
 import { markOrderPaid, getOrderByCode, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
+/**
+ * So sánh hai chuỗi token bảo mật bằng băm SHA-256 và `crypto.timingSafeEqual`
+ * nhằm chống tấn công dò token theo thời gian phản hồi (timing attack).
+ */
 function safeTokenEquals(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a).digest();
   const hashB = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+/**
+ * POST /api/sepay/webhook
+ * Xử lý callback giao dịch ngân hàng do SePay đẩy về khi khách hàng chuyển khoản thành công.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Giới hạn tần suất gọi webhook theo IP (tối đa 30 lượt/phút)
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`sepay_wh:${ip}`, 30, 60000);
     if (!rateCheck.allowed) {
@@ -21,7 +36,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Strict verification of SePay API Key / Token (C9)
+    // 1. Xác thực nghiêm ngặt SePay API Key / Token từ biến môi trường (chống giả mạo webhook)
     const expectedToken = process.env.SEPAY_API_TOKEN;
     if (!expectedToken || expectedToken === 'demo_sepay_token' || expectedToken.trim() === '') {
       console.error('[Sepay Webhook] SEPAY_API_TOKEN is not configured securely');
@@ -32,7 +47,7 @@ export async function POST(request: NextRequest) {
     }
 
     const authHeader = (request.headers.get('authorization') || '').trim();
-    // Sepay sends authorization as "Apikey <TOKEN>" (case-insensitive prefix) or raw token
+    // SePay gửi header Authorization dạng "Apikey <TOKEN>" (không phân biệt hoa thường) hoặc token thuần
     const tokenFromHeader = /^apikey\s+/i.test(authHeader)
       ? authHeader.replace(/^apikey\s+/i, '').trim()
       : authHeader;
@@ -56,6 +71,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Payload webhook không hợp lệ' }, { status: 400 });
     }
 
+    // Chỉ xử lý giao dịch tiền vào ('in') và kiểm tra khớp số tài khoản thụ hưởng cấu hình (nếu có)
     if (payload.transferType && String(payload.transferType).toLowerCase() !== 'in') {
       return NextResponse.json({ success: true, ignored: true, message: 'Bỏ qua giao dịch không phải tiền vào' });
     }
@@ -86,7 +102,7 @@ export async function POST(request: NextRequest) {
     }
 
     let order = await getOrderByCode(orderCode);
-    // Fallback: if order not found, check underscore / non-underscore variations
+    // Dự phòng: nếu chưa tìm thấy đơn, thử kiểm tra biến thể có/không có dấu gạch dưới '_'
     if (!order) {
       if (orderCode.includes('_')) {
         order = await getOrderByCode(orderCode.replace('_', ''));
@@ -106,7 +122,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Check if order is already cancelled or already paid
+    // Bỏ qua nếu đơn hàng đã bị hủy hoặc đã được đánh dấu thanh toán trước đó
     if (order.status === 'Cancelled') {
       return NextResponse.json({
         success: true,
@@ -124,7 +140,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Verify transfer amount strictly (H3)
+    // Kiểm tra nghiêm ngặt số tiền chuyển khoản phải lớn hơn hoặc bằng tổng tiền đơn hàng
     const transferAmount = Number(payload.transferAmount || payload.amount || 0);
     if (transferAmount < order.totalAmount) {
       console.warn(`[Sepay] Underpaid: Received ${transferAmount}, expected ${order.totalAmount} for order ${orderCode}`);
@@ -134,7 +150,7 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // Atomically mark paymentStatus = 'Paid' without clobbering concurrent Orders.status transitions
+    // Cập nhật nguyên tử paymentStatus = 'Paid' mà không ghi đè các chuyển đổi đồng thời của Orders.status
     const updated = await markOrderPaid(orderCode);
     if (!updated) {
       const latest = await getOrderByCode(orderCode);

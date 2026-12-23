@@ -1,10 +1,20 @@
+/**
+ * Trang Chính Sách Bảo Mật & Giao Hàng (PrivacyPolicyPage).
+ * Thuộc tính năng: Trang thông tin pháp lý & chính sách vận hành của hệ thống NooNee Food.
+ */
+
 import Link from 'next/link';
 
+/**
+ * Component Server hiển thị nội dung chính sách bảo mật thông tin khách hàng,
+ * phạm vi/thời gian giao hàng và quy định hoàn tiền vào Ví NooNee.
+ */
 export default function PrivacyPolicyPage() {
   return (
     <div className="bg-[#FFFAF0] min-h-screen py-10 sm:py-14">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         <div className="bg-white rounded-2xl border border-[#ebdcd0] p-6 sm:p-10 shadow-xs space-y-6">
+          {/* Tiêu đề trang chính sách */}
           <div className="border-b border-[#ebdcd0] pb-4 space-y-2">
             <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-[#A30029] bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
               NooNee Food
@@ -17,6 +27,7 @@ export default function PrivacyPolicyPage() {
             </p>
           </div>
 
+          {/* Mục 1: Chính sách bảo mật dữ liệu người dùng */}
           <section className="space-y-2 text-[14px] text-[#334155] leading-relaxed">
             <h2 className="text-base font-bold text-[#0f172a]">1. Bảo mật thông tin khách hàng</h2>
             <p>
@@ -26,6 +37,7 @@ export default function PrivacyPolicyPage() {
             </p>
           </section>
 
+          {/* Mục 2: Khung giờ phục vụ và phạm vi giao hàng */}
           <section className="space-y-2 text-[14px] text-[#334155] leading-relaxed">
             <h2 className="text-base font-bold text-[#0f172a]">2. Phạm vi &amp; thời gian giao hàng</h2>
             <p>
@@ -34,6 +46,7 @@ export default function PrivacyPolicyPage() {
             </p>
           </section>
 
+          {/* Mục 3: Quy định hoàn tiền khi hủy đơn hợp lệ */}
           <section className="space-y-2 text-[14px] text-[#334155] leading-relaxed">
             <h2 className="text-base font-bold text-[#0f172a]">3. Hoàn tiền &amp; hỗ trợ đơn hàng</h2>
             <p>
@@ -42,6 +55,7 @@ export default function PrivacyPolicyPage() {
             </p>
           </section>
 
+          {/* Các nút điều hướng nhanh sang thực đơn và trang liên hệ */}
           <div className="pt-4 border-t border-[#ebdcd0] flex flex-wrap gap-3">
             <Link
               href="/menu"

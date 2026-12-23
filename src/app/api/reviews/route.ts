@@ -1,3 +1,9 @@
+/**
+ * API Route quản lý đánh giá (rating & bình luận) cho từng món ăn.
+ * Thuộc tính năng Chi tiết món ăn & Đánh giá khách hàng của NooNee Food.
+ * - GET: Lấy danh sách đánh giá, điểm trung bình và kiểm tra xem người dùng hiện tại đã từng mua/đánh giá chưa.
+ * - POST: Gửi mới hoặc cập nhật đánh giá (yêu cầu người dùng đã hoàn tất đơn hàng chứa món này).
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getReviewsByProduct, upsertReview, hasUserOrderedProduct, getUserReview, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
@@ -5,6 +11,10 @@ import { authenticateRequest, resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * GET /api/reviews
+ * Trả về toàn bộ đánh giá của một sản phẩm theo `productId`, kèm trạng thái đã mua hàng của user (nếu đã đăng nhập).
+ */
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -18,12 +28,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Thiếu hoặc sai productId' }, { status: 400 });
     }
 
+    // Tính điểm trung bình của món ăn (mặc định 5.0 nếu chưa có đánh giá)
     const reviews = await getReviewsByProduct(prodId);
     const total = reviews.length;
     const avgRating = total > 0
       ? (reviews.reduce((acc, r) => acc + r.rating, 0) / total).toFixed(1)
       : '5.0';
 
+    // Nếu người dùng đã đăng nhập, kiểm tra điều kiện từng mua món và đánh giá trước đó
     let userReview = null;
     let hasOrdered = false;
 
@@ -54,8 +66,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * POST /api/reviews
+ * Tạo mới hoặc cập nhật đánh giá món ăn cho khách hàng đã từng hoàn tất đơn hàng chứa món đó.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Giới hạn tần suất gửi đánh giá theo IP (tối đa 10 lần/phút)
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`review:${ip}`, 10, 60000);
     if (!rateCheck.allowed) {
@@ -88,7 +105,7 @@ export async function POST(request: NextRequest) {
     const prodId = parseInt(String(productId));
     const userIdNum = authUser.id;
 
-    // Requirement: User MUST have ordered the product
+    // Quy tắc nghiệp vụ: Người dùng BẮT BUỘC phải từng mua món ăn này (đơn đã hoàn tất) mới được đánh giá
     const hasOrdered = await hasUserOrderedProduct(prodId, userIdNum, orderCode);
     if (!hasOrdered) {
       return NextResponse.json(
@@ -100,6 +117,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Kiểm tra số sao (1-5) và độ dài tối thiểu của nhận xét
     const numRating = parseInt(String(rating));
     if (numRating < 1 || numRating > 5) {
       return NextResponse.json(

@@ -1,5 +1,15 @@
 'use client';
 
+/**
+ * Trang Đặt đơn nhóm (Group Order Landing Page) của NooNee Food.
+ *
+ * Nghiệp vụ chính:
+ * - Giới thiệu các bậc giảm giá theo quy mô nhóm (3–4 người giảm 2%, 5–9 người giảm 5%, đủ 10 người giảm 10%).
+ * - Cho phép người dùng đã đăng nhập tạo phòng đặt đơn nhóm mới (chọn tên trưởng nhóm và cơ sở phục vụ)
+ *   hoặc nhập mã nhóm để tham gia phòng có sẵn.
+ * - Lưu `memberId` và tên hiển thị vào `localStorage` theo mã phòng để giữ định danh thành viên khi vào trang `/group/[code]`.
+ */
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -17,11 +27,16 @@ import { useAuth } from '@/context/AuthContext';
 import { useBranch } from '@/context/BranchContext';
 import { BRANCHES } from '@/lib/branches';
 
+/**
+ * Component trang `/group`: điểm bắt đầu để tạo mới hoặc tham gia phòng đặt đơn nhóm.
+ */
 export default function GroupOrderLandingPage() {
   const router = useRouter();
+  // Thông tin tài khoản đang đăng nhập và ngữ cảnh chi nhánh hiện tại
   const { user, isLoading, getAuthHeader } = useAuth();
   const { currentBranch, isBranchReady } = useBranch();
 
+  // Trạng thái tab thao tác, biểu mẫu tạo/tham gia nhóm và thông báo lỗi
   const [activeTab, setActiveTab] = useState<'create' | 'join'>('create');
   const [hostName, setHostName] = useState(user?.fullName || '');
   const [selectedBranchId, setSelectedBranchId] = useState<number>(currentBranch?.id || 1);
@@ -30,14 +45,17 @@ export default function GroupOrderLandingPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  // Cờ đánh dấu người dùng đã tự tay đổi cơ sở trong form để tránh bị ghi đè khi BranchContext load xong
   const hasChosenBranchRef = useRef(false);
 
+  // Đồng bộ cơ sở mặc định theo BranchContext nếu người dùng chưa chọn thủ công
   useEffect(() => {
     if (isBranchReady && !hasChosenBranchRef.current && currentBranch?.id) {
       setSelectedBranchId(currentBranch.id);
     }
   }, [isBranchReady, currentBranch?.id]);
 
+  // Tự động điền tên hiển thị mặc định từ tài khoản đang đăng nhập khi ô nhập còn trống
   useEffect(() => {
     const fallbackName = user?.fullName || user?.username || '';
     if (!fallbackName) return;
@@ -45,6 +63,10 @@ export default function GroupOrderLandingPage() {
     setJoinName((prev) => (prev.trim() ? prev : fallbackName));
   }, [user?.fullName, user?.username]);
 
+  /**
+   * Xử lý tạo phòng đặt đơn nhóm mới.
+   * Yêu cầu đã đăng nhập, gửi thông tin trưởng nhóm + cơ sở tới `/api/group/create` và chuyển sang phòng vừa tạo.
+   */
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -66,7 +88,7 @@ export default function GroupOrderLandingPage() {
         throw new Error(data?.message || 'Không thể tạo nhóm');
       }
 
-      // Save member id in localStorage for this group
+      // Lưu mã thành viên và tên hiển thị vào localStorage cho phòng nhóm này
       if (typeof window !== 'undefined' && data.memberId) {
         localStorage.setItem(`noonee_group_member_${data.data.code}`, data.memberId);
         localStorage.setItem(`noonee_group_name_${data.data.code}`, name);
@@ -80,6 +102,10 @@ export default function GroupOrderLandingPage() {
     }
   };
 
+  /**
+   * Xử lý tham gia phòng đặt đơn nhóm bằng mã code.
+   * Kiểm tra đăng nhập, tái sử dụng `memberId` cũ trong localStorage (nếu có) và chuyển hướng vào phòng nhóm.
+   */
   const handleJoinGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -101,6 +127,7 @@ export default function GroupOrderLandingPage() {
 
     setIsJoining(true);
     try {
+      // Lấy memberId đã lưu trước đó (nếu từng vào phòng này) để khôi phục đúng thành viên
       const storedMemberId =
         typeof window !== 'undefined' ? localStorage.getItem(`noonee_group_member_${code}`) : null;
       const res = await fetch(`/api/group/${code}/join`, {
@@ -116,7 +143,7 @@ export default function GroupOrderLandingPage() {
         throw new Error(data?.message || 'Không thể tham gia nhóm');
       }
 
-      // Save member id in localStorage
+      // Lưu mã thành viên và tên hiển thị vào localStorage
       if (typeof window !== 'undefined' && data.member?.id) {
         localStorage.setItem(`noonee_group_member_${code}`, data.member.id);
         localStorage.setItem(`noonee_group_name_${code}`, name);
@@ -133,7 +160,7 @@ export default function GroupOrderLandingPage() {
   return (
     <div className="bg-[#fcfbf9] min-h-screen py-10">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-10">
-        {/* Hero Section */}
+        {/* Phần giới thiệu (Hero) tính năng đặt đơn nhóm */}
         <div className="text-center space-y-4 pt-4">
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-[#181d26] tracking-tight">
             Cùng Nhau Chọn Món, <span className="text-[#A30029]">Giảm Đến 10%</span>
@@ -143,7 +170,7 @@ export default function GroupOrderLandingPage() {
           </p>
         </div>
 
-        {/* Discount Tiers Banner */}
+        {/* Bảng các mốc ưu đãi giảm giá theo số lượng thành viên nhóm */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-white rounded-2xl p-5 border border-[#e5e7eb] shadow-sm relative overflow-hidden flex flex-col justify-between">
             <div className="space-y-2">
@@ -203,8 +230,9 @@ export default function GroupOrderLandingPage() {
           </div>
         </div>
 
-        {/* Action Center: Tabs for Create or Join */}
+        {/* Khu vực thao tác chính: Chuyển đổi giữa tạo phòng mới và tham gia bằng mã */}
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#e5e7eb] shadow-xl max-w-xl mx-auto">
+          {/* Nhắc người dùng đăng nhập nếu chưa có phiên tài khoản */}
           {!isLoading && !user && (
             <div className="mb-6 p-4 rounded-2xl bg-[#fff1f2] border border-[#fecdd3] space-y-3">
               <div className="space-y-1">
@@ -232,7 +260,7 @@ export default function GroupOrderLandingPage() {
             </div>
           )}
 
-          {/* Tab Switcher */}
+          {/* Thanh chuyển tab Tạo phòng mới / Tham gia bằng mã */}
           <div className="grid grid-cols-2 p-1.5 bg-[#f3f4f6] rounded-2xl mb-6">
             <button
               type="button"
@@ -272,7 +300,7 @@ export default function GroupOrderLandingPage() {
             </div>
           )}
 
-          {/* Create Group Form */}
+          {/* Biểu mẫu tạo phòng đặt đơn nhóm mới */}
           {activeTab === 'create' && (
             <form onSubmit={handleCreateGroup} className="space-y-4">
               <div>
@@ -347,7 +375,7 @@ export default function GroupOrderLandingPage() {
             </form>
           )}
 
-          {/* Join Group Form */}
+          {/* Biểu mẫu tham gia phòng nhóm có sẵn bằng mã code */}
           {activeTab === 'join' && (
             <form onSubmit={handleJoinGroup} className="space-y-4">
               <div>
@@ -405,7 +433,7 @@ export default function GroupOrderLandingPage() {
           )}
         </div>
 
-        {/* How It Works Section */}
+        {/* Hướng dẫn 3 bước cách thức hoạt động của tính năng đặt đơn nhóm */}
         <div className="pt-8 border-t border-[#e5e7eb]">
           <h2 className="text-xl sm:text-2xl font-bold text-[#181d26] text-center mb-8">
             Cách thức hoạt động cực kỳ đơn giản

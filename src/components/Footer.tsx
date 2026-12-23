@@ -1,23 +1,33 @@
 'use client';
 
+/**
+ * Component chân trang (Footer) dùng chung cho toàn bộ giao diện khách hàng của NooNee Food.
+ * Hiển thị giới thiệu thương hiệu, liên kết danh mục thực đơn, kênh hỗ trợ khách hàng
+ * và thông tin địa chỉ/giờ mở cửa của hệ thống 2 cơ sở tại Hà Nội.
+ */
+
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { CiPhone, CiMapPin, CiClock2 } from 'react-icons/ci';
 
+/**
+ * Chân trang chính của website NooNee Food.
+ * Tự động ẩn ở khu vực quản trị (/admin) và trang gọi món QR tại bàn (/dine-in).
+ */
 export default function Footer() {
   const pathname = usePathname();
 
-  // Do not render footer in admin or standalone QR dine-in pages
+  // Không render chân trang trong khu vực quản trị hoặc trang gọi món QR tại bàn độc lập
   if (pathname.startsWith('/admin') || pathname.startsWith('/dine-in')) {
     return null;
   }
   return (
     <footer className="bg-[#FFFAF0] text-[#334155] border-t border-[#ebdcd0]">
-      {/* Main Footer Links */}
+      {/* Khối liên kết và thông tin chính của chân trang */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8 sm:gap-10">
-          {/* Col 1: Brand & Description */}
+          {/* Cột 1: Thương hiệu & mô tả ngắn */}
           <div className="space-y-3">
             <Link href="/" className="inline-block">
               <span className="font-friem text-3xl tracking-wide text-[#0f172a]">
@@ -29,7 +39,7 @@ export default function Footer() {
             </p>
           </div>
 
-          {/* Col 2: Thực Đơn & Danh Mục */}
+          {/* Cột 2: Liên kết nhanh thực đơn & các danh mục món ăn */}
           <div>
             <h4 className="text-[#0f172a] text-[14px] font-bold uppercase tracking-wider mb-4">
               Thực Đơn NooNee
@@ -76,7 +86,7 @@ export default function Footer() {
             </ul>
           </div>
 
-          {/* Col 3: Hỗ Trợ & Khách Hàng */}
+          {/* Cột 3: Hỗ trợ khách hàng & trang tài khoản thành viên */}
           <div>
             <h4 className="text-[#0f172a] text-[14px] font-bold uppercase tracking-wider mb-4">
               Hỗ Trợ & Tài Khoản
@@ -105,7 +115,7 @@ export default function Footer() {
             </ul>
           </div>
 
-          {/* Col 4: Hệ thống cơ sở */}
+          {/* Cột 4: Thông tin địa chỉ hệ thống 2 cơ sở, hotline và giờ mở cửa */}
           <div>
             <h4 className="text-[#0f172a] text-[14px] font-bold uppercase tracking-wider mb-4">
               Hệ thống 2 cơ sở
@@ -137,7 +147,7 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* Hairline Row */}
+        {/* Dòng bản quyền ngăn cách bằng đường kẻ mảnh */}
         <div className="border-t border-[#ebdcd0] mt-10 pt-6 flex items-center justify-center text-[13px] text-[#64748b]">
           <p>© 2026 NooNee Food.</p>
         </div>

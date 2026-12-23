@@ -1,3 +1,6 @@
+/**
+ * Route handler cho API tạo mới phòng đặt đơn nhóm (Group Order) trên NooNee Food.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { createGroupOrder, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
@@ -5,10 +8,18 @@ import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { normalizeBranchId } from '@/lib/cartUtils';
 import { sanitizeText } from '@/lib/security';
 
+// Luôn tạo phòng nhóm mới động trên server
 export const dynamic = 'force-dynamic';
 
+/**
+ * Xử lý yêu cầu POST `/api/group/create`:
+ * - Áp dụng rate limit 10 phòng/phút theo IP để chống spam tạo phòng.
+ * - Yêu cầu người dùng đăng nhập (`resolveLiveUser`).
+ * - Chuẩn hóa tên trưởng nhóm và mã chi nhánh, tạo phòng mới trong DB và trả về mã phòng cùng `memberId` trưởng nhóm.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Giới hạn tần suất tạo phòng nhóm theo IP
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`group-create:${ip}`, 10, 60000);
     if (!rateCheck.allowed) {
@@ -18,6 +29,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Xác thực tài khoản người tạo phòng
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -28,6 +40,7 @@ export async function POST(request: NextRequest) {
       throw authErr;
     }
 
+    // Đọc JSON body tùy chọn (cho phép gọi POST với body rỗng)
     let body: any = {};
     const rawBody = await request.text();
     if (rawBody.trim()) {
@@ -38,6 +51,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Xác định tên trưởng nhóm (ưu tiên tên truyền lên, fallback về tên tài khoản) và chi nhánh
     const hostUserId = authUser.id;
     const hostName =
       sanitizeText(body?.hostName, 80) ||
@@ -45,6 +59,7 @@ export async function POST(request: NextRequest) {
       'Trưởng nhóm';
     const branchId = normalizeBranchId(body?.branchId);
 
+    // Khởi tạo phòng đặt đơn nhóm trong SQL Server và lấy thông tin thành viên trưởng nhóm đầu tiên
     const group = await createGroupOrder({ hostName, hostUserId, branchId });
     const hostMember = group.members[0];
 

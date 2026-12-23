@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Trang quản lý Kho Voucher & Mã Khuyến Mãi trong khu vực Quản trị (Admin) của NooNee Food.
+ * Chức năng chính:
+ * - Hiển thị thống kê tổng quan và bảng danh sách mã giảm giá (giảm đồ ăn, freeship, mã hạng thành viên).
+ * - Tìm kiếm, sao chép mã nhanh và theo dõi tiến độ lượt sử dụng / hạn dùng của từng voucher.
+ * - Tạo mã giảm giá mới (hỗ trợ sinh mã ngẫu nhiên theo tiền tố ngành hàng/mức giảm, giảm cố định hoặc %, freeship 100%, giới hạn 1 lần/khách) và xóa/vô hiệu hóa mã.
+ */
+
 import React, { useState, useEffect } from 'react';
 import {
   CiDiscount1 as Ticket,
@@ -19,6 +27,10 @@ import { Coupon } from '@/types';
 import { formatVND } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 
+/**
+ * Component chính của trang Quản lý Kho Voucher & Mã Khuyến Mãi (`/admin/coupons`).
+ * Yêu cầu header xác thực từ `useAuth().getAuthHeader()` khi tạo mới hoặc xóa mã ưu đãi.
+ */
 export default function AdminCouponsPage() {
   const { getAuthHeader } = useAuth();
   const [coupons, setCoupons] = useState<Coupon[]>([]);
@@ -27,12 +39,12 @@ export default function AdminCouponsPage() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Modal State
+  // Trạng thái của Modal tạo voucher mới
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Form Fields
+  // Các trường nhập liệu trong form tạo mã giảm giá
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -49,6 +61,7 @@ export default function AdminCouponsPage() {
 
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  /** Gọi API lấy danh sách tất cả voucher hiện có trong CSDL */
   const fetchCoupons = async () => {
     setLoading(true);
     setLoadError(null);
@@ -68,16 +81,22 @@ export default function AdminCouponsPage() {
     }
   };
 
+  // Tải danh sách mã ưu đãi ngay khi trang được khởi tạo
   useEffect(() => {
     fetchCoupons();
   }, []);
 
+  /** Sao chép mã voucher vào clipboard và hiển thị biểu tượng xác nhận trong 2 giây */
   const handleCopy = (codeToCopy: string) => {
     navigator.clipboard.writeText(codeToCopy);
     setCopiedCode(codeToCopy);
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
+  /**
+   * Tự động sinh mã voucher ngẫu nhiên gồm tiền tố gợi ý + 5 ký tự khó đoán (tránh ký tự dễ nhầm như 0/O, 1/I):
+   * - Ưu tiên tiền tố theo ngành hàng độc quyền (`COM`, `NUOC`, `HOT`), sau đó đến `FREESHIP`, `%` hoặc số nghìn đồng (`K`).
+   */
   const handleGenerateRandomCode = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let rand = '';
@@ -95,6 +114,10 @@ export default function AdminCouponsPage() {
     setCode(`${prefix}_${rand}`);
   };
 
+  /**
+   * Kiểm tra dữ liệu hợp lệ và gửi yêu cầu POST `/api/coupons` để tạo voucher mới.
+   * Quy ước nghiệp vụ: với loại `freeship`, giá trị `discountValue === 0` đại diện cho miễn phí vận chuyển 100%.
+   */
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     const isFullFreeship = couponType === 'freeship' && Number(discountValue) === 0;
@@ -106,6 +129,7 @@ export default function AdminCouponsPage() {
     setIsSubmitting(true);
     setFormError('');
     try {
+      // Chuẩn hóa mã code viết hoa; chỉ gửi `maxDiscountAmount` khi giảm theo phần trăm
       const finalCode = code.trim() ? code.trim().toUpperCase() : undefined;
       const res = await fetch('/api/coupons', {
         method: 'POST',
@@ -147,6 +171,7 @@ export default function AdminCouponsPage() {
     }
   };
 
+  /** Xác nhận và gọi API DELETE để xóa hoặc vô hiệu hóa một mã voucher theo `code` */
   const handleDeleteCoupon = async (targetCode: string) => {
     if (!confirm(`Bạn có chắc muốn xóa hoặc vô hiệu hóa mã "${targetCode}"?`)) return;
 
@@ -166,6 +191,7 @@ export default function AdminCouponsPage() {
     }
   };
 
+  /** Khôi phục toàn bộ giá trị form tạo voucher về trạng thái mặc định ban đầu */
   const resetForm = () => {
     setCode('');
     setName('');
@@ -183,6 +209,7 @@ export default function AdminCouponsPage() {
     setFormError('');
   };
 
+  // Lọc danh sách voucher theo mã, tên hiển thị hoặc nhãn badge
   const filteredCoupons = coupons.filter(
     (c) =>
       c.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -192,7 +219,7 @@ export default function AdminCouponsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Toast */}
+      {/* Thông báo Toast nổi ở góc trên bên phải */}
       {toastMessage && (
         <div className="fixed top-20 right-6 z-50 bg-[#181d26] text-white px-4 py-3 rounded-[8px] shadow-xl text-[13px] font-medium flex items-center gap-2 border border-white/20 animate-in fade-in slide-in-from-top-2">
           <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -200,7 +227,7 @@ export default function AdminCouponsPage() {
         </div>
       )}
 
-      {/* Header */}
+      {/* Tiêu đề trang và các nút thao tác tải lại / mở modal tạo voucher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#181d26] flex items-center gap-2.5">
@@ -254,7 +281,7 @@ export default function AdminCouponsPage() {
         </div>
       )}
 
-      {/* Stats Summary Bar */}
+      {/* Thanh thẻ thống kê tóm tắt số lượng voucher theo từng nhóm */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white rounded-[10px] p-4 border border-[#dddddd] shadow-2xs space-y-1">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#9297a0]">
@@ -296,7 +323,7 @@ export default function AdminCouponsPage() {
       </div>
 
 
-      {/* Filter / Search Bar */}
+      {/* Thanh tìm kiếm và hiển thị số lượng kết quả lọc */}
       <div className="bg-white p-3.5 rounded-[10px] border border-[#dddddd] flex items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
           <input
@@ -313,7 +340,7 @@ export default function AdminCouponsPage() {
         </span>
       </div>
 
-      {/* Table of Coupons */}
+      {/* Bảng danh sách mã khuyến mãi và thông số áp dụng */}
       <div className="bg-white border border-[#dddddd] rounded-[10px] overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px] border-collapse">
@@ -486,11 +513,11 @@ export default function AdminCouponsPage() {
         </div>
       </div>
 
-      {/* CREATE COUPON MODAL */}
+      {/* Modal Tạo Mã Giảm Giá Mới */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white rounded-[12px] border border-[#dddddd] shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header */}
+            {/* Phần đầu Modal */}
             <div className="p-4 bg-gradient-to-r from-[#181d26] to-[#2b3340] text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Ticket className="w-5 h-5 text-[#A30029]" />
@@ -505,7 +532,7 @@ export default function AdminCouponsPage() {
               </button>
             </div>
 
-            {/* Modal Form */}
+            {/* Biểu mẫu nhập thông tin voucher mới */}
             <form onSubmit={handleCreateCoupon} className="p-5 overflow-y-auto space-y-4 text-[13px]">
               {formError && (
                 <div className="p-3 bg-[#fff1f2] border border-[#fecdd3] text-[#A30029] rounded-[6px] text-[12px] flex items-center gap-2">
@@ -514,7 +541,7 @@ export default function AdminCouponsPage() {
                 </div>
               )}
 
-              {/* Loại Voucher */}
+              {/* Chọn loại voucher: Giảm đồ ăn hoặc Freeship */}
               <div className="space-y-1">
                 <label className="font-semibold text-[#181d26]">Loại voucher:</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -543,7 +570,7 @@ export default function AdminCouponsPage() {
                 </div>
               </div>
 
-              {/* Code Bar with Random Generator */}
+              {/* Ô nhập mã ưu đãi kèm nút sinh mã ngẫu nhiên */}
               <div className="space-y-1">
                 <label className="font-semibold text-[#181d26] flex items-center justify-between">
                   <span>Mã ưu đãi (Coupon Code):</span>
@@ -566,7 +593,7 @@ export default function AdminCouponsPage() {
                 />
               </div>
 
-              {/* Name */}
+              {/* Tên hiển thị của voucher */}
               <div className="space-y-1">
                 <label className="font-semibold text-[#181d26]">Tên hiển thị:</label>
                 <input
@@ -579,7 +606,7 @@ export default function AdminCouponsPage() {
                 />
               </div>
 
-              {/* Description */}
+              {/* Mô tả điều kiện chi tiết */}
               <div className="space-y-1">
                 <label className="font-semibold text-[#181d26]">Mô tả chi tiết:</label>
                 <input
@@ -591,7 +618,7 @@ export default function AdminCouponsPage() {
                 />
               </div>
 
-              {/* Discount Type & Value */}
+              {/* Hình thức giảm (cố định / %) và giá trị giảm */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-semibold text-[#181d26]">Hình thức giảm:</label>
@@ -625,7 +652,7 @@ export default function AdminCouponsPage() {
                 </div>
               </div>
 
-              {/* Min Order & Max Discount */}
+              {/* Giá trị đơn tối thiểu và mức giảm tối đa (khi giảm theo %) */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-semibold text-[#181d26]">Đơn hàng tối thiểu (VNĐ):</label>
@@ -653,7 +680,7 @@ export default function AdminCouponsPage() {
                 )}
               </div>
 
-              {/* Category Exclusivity */}
+              {/* Phạm vi áp dụng độc quyền theo ngành hàng */}
               <div className="space-y-1">
                 <label className="font-semibold text-[#181d26]">Độc quyền theo ngành hàng (STT 3):</label>
                 <select
@@ -668,7 +695,7 @@ export default function AdminCouponsPage() {
                 </select>
               </div>
 
-              {/* Expiry Date & Usage Limit */}
+              {/* Hạn sử dụng và tổng giới hạn số lượt dùng */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-semibold text-[#181d26]">Hạn sử dụng (STT 2):</label>
@@ -694,7 +721,7 @@ export default function AdminCouponsPage() {
                 </div>
               </div>
 
-              {/* One-time use checkbox */}
+              {/* Tùy chọn giới hạn mỗi khách hàng chỉ dùng 1 lần */}
               <div className="pt-2">
                 <label className="flex items-center gap-2 cursor-pointer text-[#181d26]">
                   <input
@@ -707,7 +734,7 @@ export default function AdminCouponsPage() {
                 </label>
               </div>
 
-              {/* Modal Buttons */}
+              {/* Các nút hành động đóng modal hoặc gửi tạo voucher */}
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#dddddd]">
                 <button
                   type="button"

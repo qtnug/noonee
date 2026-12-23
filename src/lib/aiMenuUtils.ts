@@ -1,10 +1,21 @@
+/**
+ * Bộ hàm tiện ích xử lý thực đơn và gợi ý món cho trợ lý AI (NooNee AI / Chatbot)
+ * và tính năng tạo mô tả món ăn tự động trong trang quản trị.
+ * Chức năng chính:
+ * - Chuẩn hóa tiếng Việt không dấu để tìm kiếm linh hoạt.
+ * - Lọc món theo cơ sở, lọc mã giảm giá còn hiệu lực và nén ngữ cảnh thực đơn để tiết kiệm token LLM.
+ * - Trích xuất/kiểm duyệt danh sách ID món AI gợi ý đảm bảo chỉ chọn món đang bán ở đúng cơ sở.
+ * - Tìm kiếm từ khóa dự phòng (fallback) và làm sạch văn bản mô tả món do AI sinh ra.
+ */
 import type { Branch, Coupon, Product } from '../types/index.ts';
 import { parseCouponExpiryEndOfDayMs } from './coupons.ts';
 
+/** Chuẩn hóa ID cơ sở nội bộ (chỉ nhận 1 hoặc 2, mặc định là 1) */
 function safeNormalizeBranchId(raw: unknown): number {
   return Number(raw) === 2 ? 2 : 1;
 }
 
+/** Kiểm tra món ăn có phục vụ tại cơ sở `branchId` hay không (`null`/`undefined` nghĩa là bán ở cả 2 cơ sở) */
 function isAvailableAtBranch(
   product: { branchId?: number | null } | null | undefined,
   branchId: number
@@ -15,7 +26,7 @@ function isAvailableAtBranch(
 }
 
 /**
- * Remove Vietnamese diacritics for flexible keyword search
+ * Loại bỏ dấu tiếng Việt và đưa về chữ thường để phục vụ tìm kiếm từ khóa linh hoạt
  */
 export function normalizeVietnameseText(text: string): string {
   return (text || '')
@@ -27,7 +38,7 @@ export function normalizeVietnameseText(text: string): string {
 }
 
 /**
- * Filter products by branch availability and/or isAvailable flag
+ * Lọc danh sách món theo cơ sở phục vụ và/hoặc trạng thái đang mở bán (`isAvailable`)
  */
 export function filterMenuProducts(
   products: Product[],
@@ -51,7 +62,7 @@ export function filterMenuProducts(
 }
 
 /**
- * Find available dishes sold exclusively at the other branch (not at activeBranchId)
+ * Tìm các món đang mở bán nhưng chỉ phục vụ độc quyền ở cơ sở còn lại (không có ở cơ sở hiện tại)
  */
 export function getOtherBranchExclusiveProducts(
   allProducts: Product[],
@@ -64,7 +75,7 @@ export function getOtherBranchExclusiveProducts(
 }
 
 /**
- * Keep only active, non-expired, non-exhausted coupons
+ * Chỉ giữ lại các mã giảm giá đang kích hoạt, còn lượt sử dụng và chưa quá hạn (tính đến cuối ngày hết hạn)
  */
 export function filterActiveCoupons(coupons: Coupon[], now = new Date()): Coupon[] {
   const nowMs = now.getTime();
@@ -80,7 +91,7 @@ export function filterActiveCoupons(coupons: Coupon[], now = new Date()): Coupon
 }
 
 /**
- * Format active coupons into a compact 1-line string to minimize LLM prompt tokens
+ * Định dạng danh sách mã giảm giá đang áp dụng thành chuỗi 1 dòng gọn nhẹ để tiết kiệm token cho prompt AI
  */
 export function formatCompactCouponSummary(coupons: Coupon[], limit = 8, now = new Date()): string {
   const active = filterActiveCoupons(coupons, now).slice(0, limit);
@@ -110,7 +121,7 @@ export function formatCompactCouponSummary(coupons: Coupon[], limit = 8, now = n
 }
 
 /**
- * Build a compact, token-efficient prompt context synced to SQL Server & the active branch
+ * Tạo chuỗi ngữ cảnh thực đơn ngắn gọn, tối ưu token và đồng bộ với dữ liệu SQL Server của cơ sở đang chọn
  */
 export function buildFoodMenuPromptContext(params: {
   branch: Branch;
@@ -130,6 +141,7 @@ export function buildFoodMenuPromptContext(params: {
     return lines.join('\n');
   }
 
+  // Gom nhóm món ăn theo danh mục
   const groups: Record<string, Product[]> = {};
   for (const p of availableProducts) {
     const cat = p.categoryName || 'Khác';
@@ -139,6 +151,7 @@ export function buildFoodMenuPromptContext(params: {
 
   lines.push('THỰC ĐƠN ĐANG BÁN TẠI CƠ SỞ NÀY (ID:Tên[*=bán chạy][★=đặc trưng cơ sở]-Giá):');
   for (const [category, items] of Object.entries(groups)) {
+    // Ưu tiên sắp xếp món bán chạy và điểm đánh giá cao lên đầu trong mỗi danh mục
     const sorted = [...items].sort((a, b) => {
       const soldDiff = (b.soldCount || 0) - (a.soldCount || 0);
       if (soldDiff !== 0) return soldDiff;
@@ -155,6 +168,7 @@ export function buildFoodMenuPromptContext(params: {
     lines.push(`[${category}] ${entries.join('; ')}`);
   }
 
+  // Liệt kê món chỉ có ở cơ sở khác để AI không gợi ý nhầm ID vào cơ sở hiện tại
   if (otherBranchExclusive && otherBranchExclusive.products.length > 0) {
     const names = otherBranchExclusive.products.map((p) => p.name).join(', ');
     lines.push(
@@ -173,8 +187,8 @@ export function buildFoodMenuPromptContext(params: {
 }
 
 /**
- * Strictly pick recommended products from the current branch's available SQL Server list.
- * Preserves AI ranking order, deduplicates, and blocks any out-of-stock or wrong-branch ID.
+ * Lọc danh sách món gợi ý từ danh sách ID AI trả về dựa trên thực đơn đang mở bán của cơ sở hiện tại.
+ * Giữ nguyên thứ tự ưu tiên của AI, loại bỏ ID trùng lặp và chặn món hết hàng hoặc sai cơ sở.
  */
 export function pickRecommendedProductsForBranch(
   ids: number[],
@@ -204,8 +218,8 @@ export function pickRecommendedProductsForBranch(
 }
 
 /**
- * Extract mentioned product IDs from reply text when the LLM omits [[RECOMMENDED_FOODS: ...]]
- * Matches longer dish names first so specific dishes beat substring overlaps.
+ * Trích xuất ID các món được nhắc tên trong nội dung trả lời khi LLM không gắn thẻ `[[RECOMMENDED_FOODS: ...]]`.
+ * Ưu tiên khớp tên món dài trước để tránh bị tên ngắn trùng chuỗi con đè lên, đồng thời giữ đúng thứ tự xuất hiện.
  */
 export function extractMentionedProductIds(
   replyText: string,
@@ -220,8 +234,7 @@ export function extractMentionedProductIds(
     .filter((p) => p.isAvailable)
     .sort((a, b) => b.name.length - a.name.length);
 
-  // Match longer dish names first so specific dishes beat substring overlaps,
-  // while preserving their actual appearance order in replyText
+  // Khớp tên món dài trước để món cụ thể thắng trùng chuỗi con, nhưng vẫn giữ vị trí xuất hiện thật trong replyText
   const matches: { id: number; pos: number }[] = [];
   let maskedLower = lowerReply;
   let maskedNorm = normalizedReply;
@@ -257,8 +270,8 @@ export function extractMentionedProductIds(
 }
 
 /**
- * Branch-scoped keyword search fallback (supports accented & unaccented Vietnamese, price hints,
- * branch-exclusive queries, and real SQL Server soldCount/isFeatured ranking)
+ * Tìm kiếm từ khóa theo phạm vi cơ sở dùng làm phương án dự phòng khi AI không trả về ID gợi ý
+ * (hỗ trợ tiếng Việt có dấu & không dấu, gợi ý theo mức giá, món đặc trưng cơ sở và xếp hạng theo độ bán chạy).
  */
 export function scoreAndSearchProducts(
   branchAvailableProducts: Product[],
@@ -271,6 +284,7 @@ export function scoreAndSearchProducts(
   const qRaw = (query || '').toLowerCase().trim();
   const qNorm = normalizeVietnameseText(qRaw);
 
+  // Hàm xếp hạng mặc định khi không có từ khóa hoặc không khớp từ khóa nào
   const rankDefault = () =>
     [...available]
       .sort((a, b) => {
@@ -285,6 +299,7 @@ export function scoreAndSearchProducts(
     return rankDefault();
   }
 
+  // Nhận diện ý định tìm món đặc trưng cơ sở hoặc món bán chạy
   const wantsExclusive =
     qNorm.includes('dac trung') ||
     qNorm.includes('dac san') ||
@@ -297,6 +312,7 @@ export function scoreAndSearchProducts(
     qNorm.includes('noi bat') ||
     qNorm.includes('hot');
 
+  // Tách từ khóa có nghĩa, loại bỏ các từ nối phổ biến trong câu hỏi
   const queryTokens = qNorm
     .split(/[^a-z0-9]+/)
     .filter(
@@ -305,10 +321,12 @@ export function scoreAndSearchProducts(
         !['mon', 'nao', 'cho', 'minh', 'toi', 'muon', 'can', 'co', 'khong', 'gi'].includes(t)
     );
 
+  // Trích xuất gợi ý mức giá dạng "50k", "dưới 60k"
   const priceMatch = qNorm.match(/(\d+)\s*k/);
   const targetPrice = priceMatch ? parseInt(priceMatch[1], 10) * 1000 : null;
   const wantsUnderPrice = qNorm.includes('duoi') || qNorm.includes('<') || qNorm.includes('re');
 
+  // Chấm điểm mức độ liên quan của từng món ăn theo tên, danh mục, mô tả, mức giá và độ phổ biến
   const scored = available
     .map((p) => {
       let score = 0;
@@ -361,6 +379,10 @@ export function scoreAndSearchProducts(
   return scored.slice(0, limit).map((s) => s.product);
 }
 
+/**
+ * Làm sạch chuỗi mô tả món ăn do AI sinh ra: bỏ thẻ `<think>`, ký tự markdown,
+ * dấu ngoặc kép thừa, tiền tố "Mô tả:" và giới hạn tối đa 500 ký tự.
+ */
 export function cleanGeneratedDishDescription(raw: string): string {
   return String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')

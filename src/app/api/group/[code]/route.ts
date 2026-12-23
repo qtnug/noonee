@@ -1,15 +1,27 @@
+/**
+ * Route handler cho API lấy thông tin phòng đặt đơn nhóm (Group Order) theo mã phòng `code`.
+ * Phục vụ màn hình phòng đặt đơn nhóm và đồng bộ giỏ hàng giữa các thành viên.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getGroupOrderByCode, isDatabaseError } from '@/lib/db';
 import { authenticateRequest } from '@/lib/auth';
 import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimit';
 
+// Luôn truy vấn dữ liệu mới nhất vì trạng thái đơn nhóm thay đổi liên tục (polling/realtime)
 export const dynamic = 'force-dynamic';
 
+/**
+ * Xử lý yêu cầu GET `/api/group/[code]`:
+ * - Rate limit 60 yêu cầu/phút theo IP.
+ * - Truy vấn phòng nhóm theo `code` trong SQL Server.
+ * - Nếu người gọi chưa đăng nhập, ẩn `hostUserId` và `userId` của các thành viên để bảo vệ quyền riêng tư.
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
+    // Giới hạn tần suất truy vấn thông tin phòng nhóm theo IP
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`group_get:${ip}`, 60, 60000);
     if (!rateCheck.allowed) {
@@ -27,6 +39,7 @@ export async function GET(
       );
     }
 
+    // Truy vấn thông tin phòng đặt đơn nhóm từ cơ sở dữ liệu
     const group = await getGroupOrderByCode(code);
     if (!group) {
       return NextResponse.json(
@@ -35,6 +48,7 @@ export async function GET(
       );
     }
 
+    // Kiểm tra phiên đăng nhập: chỉ trả về userId nội bộ khi yêu cầu đã được xác thực
     const authUser = authenticateRequest(request);
     const safeGroup = authUser
       ? group
@@ -50,6 +64,7 @@ export async function GET(
     });
   } catch (error: any) {
     console.error('Error getting group order:', error);
+    // Phân tách lỗi kết nối SQL Server (503) với các lỗi không mong muốn khác (500)
     if (isDatabaseError(error)) {
       return NextResponse.json(
         { success: false, message: 'Hệ thống cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại sau' },

@@ -1,3 +1,9 @@
+/**
+ * API Route Trợ lý AI tư vấn món ăn (`POST /api/ai-chat`).
+ * Thuộc tính năng Chatbot AI của NooNee Food: đồng bộ thực đơn & khuyến mãi trực tiếp từ SQL Server theo cơ sở,
+ * chống spam/bot (rate limit + honeypot), gọi Groq AI kèm mô hình dự phòng và tự động tìm kiếm từ khóa khi AI gián đoạn.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getChatbotMenuBundle } from '@/lib/foodMenu';
 import {
@@ -11,19 +17,23 @@ import { checkRateLimit, getClientIp, getRateLimitHeaders } from '@/lib/rateLimi
 import { verifyHoneypot, sanitizeText } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
-// Pin single US region (iad1) for Hobby-plan compatibility and to avoid Groq 403 geo-blocks (e.g. hkg1)
+// Cố định một vùng máy chủ tại Mỹ (iad1) để tương thích gói Vercel Hobby và tránh lỗi chặn vùng 403 của Groq (ví dụ: hkg1)
 export const preferredRegion = 'iad1';
 
+/** Cấu trúc một tin nhắn trong lịch sử hội thoại gửi từ client */
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
 
+/**
+ * Xử lý hội thoại tư vấn món ăn theo cơ sở đang chọn, trả về câu trả lời ngắn gọn kèm danh sách món gợi ý hợp lệ.
+ */
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request);
 
-    // Rate Limit: 15 AI chats per minute per IP
+    // Giới hạn tần suất: tối đa 15 lượt chat AI mỗi phút trên mỗi địa chỉ IP
     const rateCheck = checkRateLimit(`aichat:${ip}`, 15, 60000);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -40,7 +50,7 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
 
-    // Honeypot bot detection
+    // Kiểm tra bẫy honeypot để phát hiện và chặn bot gửi yêu cầu tự động
     const hpResult = verifyHoneypot(body, { clientIp: ip });
     if (hpResult.isBot) {
       return NextResponse.json(
@@ -58,14 +68,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Chuẩn hóa cơ sở và làm sạch câu hỏi mới nhất của khách hàng
     const branchId = normalizeBranchId(body.branchId);
     const rawLastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
     const lastUserMsg = sanitizeText(rawLastUserMsg, 500);
 
-    // Load live SQL Server menu & coupons synced to the selected branch
+    // Tải dữ liệu thực đơn & mã giảm giá trực tiếp từ SQL Server đồng bộ theo cơ sở được chọn
     const bundle = await getChatbotMenuBundle(branchId);
 
-    // Groq (https://console.groq.com) OpenAI-compatible configuration (server-only env vars)
+    // Cấu hình Groq (https://console.groq.com) chuẩn OpenAI từ biến môi trường chỉ dùng phía máy chủ
     const baseUrl = (process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').trim().replace(/\/+$/, '');
     const primaryModel = (process.env.GROQ_MODEL || process.env.LLM_MODEL_NAME || 'qwen/qwen3.8-27b').trim();
     const fallbackModel = 'openai/gpt-oss-120b';
@@ -76,6 +87,7 @@ export async function POST(request: NextRequest) {
       `[NooNee AI] Processing request with Groq. Model: ${primaryModel}, HasKey: ${!!apiKey}, Branch: ${branchId} (${bundle.branch.shortName}), MenuCount: ${bundle.availableProducts.length}, Source: ${bundle.source}, Region: ${process.env.VERCEL_REGION || 'local'}`
     );
 
+    /** Phản hồi dự phòng bằng tìm kiếm từ khóa trên thực đơn SQL Server khi thiếu key hoặc AI lỗi */
     const fallbackResponse = () =>
       NextResponse.json({
         success: true,
@@ -90,7 +102,7 @@ export async function POST(request: NextRequest) {
       return fallbackResponse();
     }
 
-    // System instruction: strictly concise, branch-synced with live SQL Server data, 100% hidden model/source
+    // Chỉ thị hệ thống: trả lời thật ngắn gọn, đồng bộ đúng cơ sở từ SQL Server và tuyệt đối ẩn tên model/nhà cung cấp
     const systemPrompt = `Bạn là trợ lý tư vấn món của quán ăn NooNee Food.
 ${bundle.promptContext}
 
@@ -104,6 +116,7 @@ QUY TẮC BẮT BUỘC:
 [[RECOMMENDED_FOODS: id1, id2]]
 Ví dụ: [[RECOMMENDED_FOODS: 4, 45]]`;
 
+    // Chỉ giữ lại 6 tin nhắn gần nhất để tối ưu ngữ cảnh và làm sạch nội dung trước khi gửi tới Groq
     const recentMessages = messages.slice(-6);
     const apiMessages = [
       { role: 'system', content: systemPrompt },
@@ -113,6 +126,7 @@ Ví dụ: [[RECOMMENDED_FOODS: 4, 45]]`;
       })),
     ];
 
+    /** Gọi API chat/completions của Groq với timeout 8 giây cho mô hình chỉ định */
     const callGroq = (model: string) =>
       fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -139,7 +153,7 @@ Ví dụ: [[RECOMMENDED_FOODS: 4, 45]]`;
       console.warn(`[NooNee AI] Groq primary model ${primaryModel} failed/timed out:`, err);
     }
 
-    // Fallback to secondary model if primary model fails, times out, or hits rate limit
+    // Tự động chuyển sang mô hình dự phòng nếu mô hình chính lỗi, hết thời gian chờ hoặc chạm giới hạn
     if ((!response || !response.ok) && primaryModel !== fallbackModel) {
       if (response) {
         const errText = await response.text();
@@ -171,9 +185,10 @@ Ví dụ: [[RECOMMENDED_FOODS: 4, 45]]`;
 
     const data = await response.json();
     const msgObj = data.choices?.[0]?.message;
+    // Loại bỏ khối suy luận nội bộ `<think>...</think>` nếu mô hình trả kèm
     let replyText = String(msgObj?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
-    // Extract [[RECOMMENDED_FOODS: 1, 2]] and strip any malformed/empty tags so they never leak to users
+    // Tách danh sách ID từ thẻ [[RECOMMENDED_FOODS: 1, 2]] và xóa mọi thẻ (kể cả thẻ lỗi/rỗng) khỏi văn bản hiển thị
     const recommendedIds = Array.from(replyText.matchAll(/\[\[RECOMMENDED_FOODS:([^\]]*)\]\]/gi))
       .flatMap((m) => (m[1] || '').split(','))
       .map((s) => parseInt(s.trim(), 10))
@@ -184,14 +199,14 @@ Ví dụ: [[RECOMMENDED_FOODS: 4, 45]]`;
       replyText = `Dạ tại **CS ${bundle.branch.shortName}**, quán gợi ý bạn chọn các món ngon bên dưới nhé!`;
     }
 
-    // Strictly validate IDs against live SQL Server dishes available at the active branch
+    // Kiểm tra chéo nghiêm ngặt các ID gợi ý với danh sách món đang bán tại cơ sở hiện tại
     let recommendedProducts: Product[] = pickRecommendedProductsForBranch(
       recommendedIds,
       bundle.availableProducts,
       4
     );
 
-    // If model omitted tags or all returned IDs were filtered out (e.g. other branch / out of stock), scan reply text
+    // Nếu mô hình quên gắn thẻ ID hoặc toàn bộ ID trả về bị lọc bỏ (do hết món / khác cơ sở), quét tên món trực tiếp trong câu trả lời
     if (recommendedProducts.length === 0) {
       const mentionedIds = extractMentionedProductIds(replyText, bundle.availableProducts, 3);
       recommendedProducts = pickRecommendedProductsForBranch(

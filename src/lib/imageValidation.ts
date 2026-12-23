@@ -1,12 +1,13 @@
 /**
- * Validate image binary magic bytes against common safe raster formats
- * (JPEG, PNG, GIF, WEBP, AVIF). Blocks disguised SVG/HTML/text payloads.
+ * Tiện ích kiểm tra chữ ký nhị phân (magic bytes) của tệp ảnh tải lên trong NooNee Food.
+ * Đối chiếu với các định dạng ảnh raster an toàn (JPEG, PNG, GIF, WEBP, AVIF/HEIF)
+ * nhằm chặn các tệp SVG/HTML/văn bản giả mạo đuôi ảnh để phòng ngừa tấn công XSS.
  */
 export function hasValidImageMagicBytes(buf: Uint8Array | Buffer): boolean {
   if (!buf || buf.length < 12) return false;
-  // JPEG: FF D8 FF
+  // JPEG: 3 byte đầu là FF D8 FF
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  // PNG: 8 byte chữ ký chuẩn 89 50 4E 47 0D 0A 1A 0A
   if (
     buf[0] === 0x89 &&
     buf[1] === 0x50 &&
@@ -19,9 +20,9 @@ export function hasValidImageMagicBytes(buf: Uint8Array | Buffer): boolean {
   ) {
     return true;
   }
-  // GIF: "GIF8"
+  // GIF: 4 byte đầu là chuỗi ASCII "GIF8"
   if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true;
-  // WEBP: "RIFF" .... "WEBP"
+  // WEBP: container RIFF ("RIFF" ở offset 0..3 và "WEBP" ở offset 8..11)
   if (
     buf[0] === 0x52 &&
     buf[1] === 0x49 &&
@@ -34,7 +35,7 @@ export function hasValidImageMagicBytes(buf: Uint8Array | Buffer): boolean {
   ) {
     return true;
   }
-  // AVIF / HEIF: "ftyp" at offset 4
+  // AVIF / HEIF: hộp ISO BMFF có chữ ký "ftyp" tại offset 4..7
   if (buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) return true;
   return false;
 }

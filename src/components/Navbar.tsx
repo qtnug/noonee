@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Component thanh điều hướng chính trên cùng (Navbar) của NooNee Food.
+ * Quản lý điều hướng danh mục thực đơn, chọn cơ sở phục vụ, nút mở giỏ hàng,
+ * menu tài khoản thành viên (số dư ví, voucher, yêu thích, đơn hàng, trang quản trị),
+ * cảnh báo tin nhắn CSKH chưa đọc và hiệu ứng thời tiết canvas tích hợp ngay trên thanh header.
+ */
+
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -28,6 +35,10 @@ import BranchSelector from '@/components/BranchSelector';
 import NavbarWeatherCanvas from '@/components/NavbarWeatherCanvas';
 import { useWeatherTheme } from '@/context/WeatherThemeContext';
 
+/**
+ * Thanh điều hướng cố định phía trên cùng cho mọi trang khách hàng của NooNee Food.
+ * Tự động ẩn ở khu vực quản trị (/admin) và trang gọi món QR tại bàn (/dine-in).
+ */
 export default function Navbar() {
   const pathname = usePathname();
   const { totalItems, setIsCartOpen } = useCart();
@@ -42,6 +53,7 @@ export default function Navbar() {
   const [isCartBumping, setIsCartBumping] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
 
+  // Theo dõi vị trí cuộn trang để chuyển nền Navbar sang trạng thái kính mờ nổi bật khi cuộn xuống
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 12);
     onScroll();
@@ -49,6 +61,7 @@ export default function Navbar() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  // Tạo hiệu ứng nảy biểu tượng giỏ hàng trong 500ms khi số lượng món thay đổi
   useEffect(() => {
     if (totalItems > 0) {
       setIsCartBumping(true);
@@ -60,7 +73,7 @@ export default function Navbar() {
   const menuDropdownRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdowns on outside click
+  // Tự động đóng menu Thực đơn hoặc menu Tài khoản khi nhấn chuột ra ngoài
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuDropdownRef.current && !menuDropdownRef.current.contains(event.target as Node)) {
@@ -74,7 +87,7 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Support unread notifications check (STT 4) - only poll when authenticated
+  // Kiểm tra định kỳ (mỗi 6 giây) tin nhắn phản hồi mới từ CSKH/Admin khi người dùng đã đăng nhập
   useEffect(() => {
     if (!user?.id) {
       setHasUnreadSupport(false);
@@ -83,6 +96,7 @@ export default function Navbar() {
 
     const checkSupport = async () => {
       try {
+        // Nếu người dùng đang ở trang Liên hệ, đánh dấu đã xem tất cả tin nhắn hỗ trợ
         if (pathname === '/contact') {
           if (typeof window !== 'undefined') {
             localStorage.setItem('noonee_last_viewed_support', Date.now().toString());
@@ -96,6 +110,7 @@ export default function Navbar() {
         const data = await res.json();
         if (data.success && Array.isArray(data.data)) {
           const lastViewed = Number(localStorage.getItem('noonee_last_viewed_support') || '0');
+          // So sánh thời gian tin nhắn admin mới nhất với mốc thời gian xem cuối cùng
           const hasNewAdminMsg = data.data.some(
             (m: any) => m.senderRole === 'admin' && new Date(m.createdAt).getTime() > lastViewed
           );
@@ -109,7 +124,7 @@ export default function Navbar() {
     return () => clearInterval(interval);
   }, [pathname, user?.id]);
 
-  // Sync wallet balance from AuthContext and refresh only when user menu opens (avoid duplicate mount fetch)
+  // Đồng bộ số dư ví từ AuthContext và chỉ fetch làm mới từ API khi người dùng mở dropdown tài khoản (tránh gọi trùng khi mount)
   useEffect(() => {
     if (!user?.id) {
       setWalletBalance(0);
@@ -134,11 +149,12 @@ export default function Navbar() {
     };
   }, [user?.id, user?.walletBalance, userMenuOpen]);
 
-  // Hide on admin and standalone QR dine-in pages
+  // Ẩn Navbar trên các trang quản trị và trang gọi món QR tại bàn
   if (pathname.startsWith('/admin') || pathname.startsWith('/dine-in')) {
     return null;
   }
 
+  // Danh sách danh mục món ăn hiển thị trong dropdown "Thực đơn" trên desktop
   const categories = [
     { name: 'Tất cả thực đơn', href: '/menu', icon: CiForkAndKnife, desc: 'Hơn 50+ món ngon chuẩn vị' },
     { name: 'Combo giá ưu đãi', href: '/menu?combo=true', icon: CiDiscount1, desc: 'Combo tiết kiệm đến 20%' },
@@ -157,11 +173,11 @@ export default function Navbar() {
           : 'bg-[#FFFAF0]/90 backdrop-blur-md border-[#ebdcd0]/80'
       }`}
     >
-      {/* Animated 60fps Weather Canvas strictly inside the Navbar bar */}
+      {/* Lớp Canvas hiệu ứng thời tiết 60fps chạy giới hạn bên trong thanh Navbar */}
       <NavbarWeatherCanvas theme={theme} />
 
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
-        {/* Left: Brand Wordmark */}
+        {/* Bên trái: Logo thương hiệu NooNee và cụm liên kết điều hướng */}
         <div className="flex items-center gap-6 shrink-0">
           <Link href="/" className="flex items-center gap-1 group py-1">
             <span className="font-friem text-3xl tracking-wide text-[#0f172a] group-hover:text-[#A30029] transition-colors">
@@ -169,9 +185,9 @@ export default function Navbar() {
             </span>
           </Link>
 
-          {/* Desktop Nav Links */}
+          {/* Thanh liên kết điều hướng trên màn hình desktop */}
           <nav className="hidden lg:flex items-center gap-1.5 text-[14px]">
-            {/* Thực đơn Dropdown - Clickable Link to /menu */}
+            {/* Mục Thực đơn kèm dropdown danh mục khi rê chuột */}
             <div
               className="relative"
               ref={menuDropdownRef}
@@ -195,7 +211,7 @@ export default function Navbar() {
                 />
               </Link>
 
-              {/* Category Dropdown Menu */}
+              {/* Menu thả xuống danh sách các danh mục món ăn */}
               {menuDropdownOpen && (
                 <div className="absolute left-0 top-full pt-1.5 w-64 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
                   <div className="bg-white rounded-xl shadow-xl border border-[#e2e8f0] p-2 space-y-1 divide-y divide-gray-100">
@@ -229,7 +245,7 @@ export default function Navbar() {
               )}
             </div>
 
-            {/* Best Seller (STT 11: Links to /best-seller) */}
+            {/* Liên kết trang Bảng xếp hạng món bán chạy (/best-seller) */}
             <Link
               href="/best-seller"
               className={`flex items-center gap-1.5 px-3 py-2 rounded-lg font-medium transition-all ${
@@ -270,7 +286,7 @@ export default function Navbar() {
               <span>Đơn hàng</span>
             </Link>
 
-            {/* Liên hệ (STT 4: Red dot badge when staff replied) */}
+            {/* Liên kết trang Liên hệ & CSKH kèm chấm đỏ khi có tin nhắn phản hồi chưa đọc từ nhân viên */}
             <Link
               href="/contact"
               className={`relative flex items-center gap-1 px-3 py-2 rounded-lg font-medium transition-all ${
@@ -287,15 +303,15 @@ export default function Navbar() {
           </nav>
         </div>
 
-        {/* Spacer to push actions to right */}
+        {/* Khoảng đệm đẩy cụm thao tác bên phải sang sát mép */}
         <div className="flex-1" />
 
-        {/* Right Action Cluster */}
+        {/* Cụm thao tác bên phải: chọn cơ sở, giỏ hàng, tài khoản, nút đặt món và nút menu mobile */}
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          {/* Branch Selector */}
+          {/* Bộ chọn chi nhánh phục vụ */}
           <BranchSelector />
 
-          {/* Cart Drawer Trigger */}
+          {/* Nút mở ngăn kéo giỏ hàng kèm số lượng món */}
           <button
             onClick={() => setIsCartOpen(true)}
             className={`flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-lg border transition shadow-2xs cursor-pointer ${
@@ -314,7 +330,7 @@ export default function Navbar() {
             )}
           </button>
 
-          {/* User Account / Avatar Dropdown */}
+          {/* Dropdown tài khoản người dùng (khi đã đăng nhập) hoặc nút Đăng nhập */}
           {user ? (
             <div className="relative" ref={userMenuRef}>
               <button
@@ -335,7 +351,7 @@ export default function Navbar() {
 
               {userMenuOpen && (
                 <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-[#dddddd] py-2 z-50 text-[13px] divide-y divide-[#f0f0f0] animate-in fade-in slide-in-from-top-1 duration-150">
-                  {/* User Info & Wallet Balance Header */}
+                  {/* Đầu dropdown: tên hiển thị, username và số dư ví nội bộ */}
                   <div className="px-4 py-3 bg-gradient-to-r from-red-50/80 via-white to-amber-50/50">
                     <p className="font-semibold text-[#181d26] text-[14px] truncate">{user.fullName}</p>
                     <p className="text-[12px] text-[#9297a0] truncate">@{user.username}</p>
@@ -403,6 +419,7 @@ export default function Navbar() {
                       <span>Đơn hàng của tôi</span>
                     </Link>
 
+                    {/* Lối tắt trang quản trị dành riêng cho các vai trò admin, manager hoặc staff */}
                     {(user.role === 'admin' || user.role === 'manager' || user.role === 'staff') && (
                       <Link
                         href={user.role === 'staff' ? '/admin/orders' : '/admin'}
@@ -441,7 +458,7 @@ export default function Navbar() {
             </Link>
           )}
 
-          {/* Primary CTA - Red Button */}
+          {/* Nút kêu gọi hành động chính (CTA) chuyển thẳng sang trang thực đơn */}
           <Link
             href="/menu"
             className="hidden sm:inline-flex items-center justify-center h-10 px-4 rounded-lg bg-[#A30029] hover:bg-[#850021] text-white text-[13px] font-semibold shadow-xs transition hover:scale-[1.02] active:scale-95"
@@ -449,7 +466,7 @@ export default function Navbar() {
             Đặt món ngay
           </Link>
 
-          {/* Mobile menu toggle */}
+          {/* Nút đóng/mở menu ngăn kéo trên giao diện mobile/tablet */}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="lg:hidden p-1.5 sm:p-2 text-[#0f172a] hover:text-[#A30029] rounded-lg hover:bg-gray-100 transition relative"
@@ -463,7 +480,7 @@ export default function Navbar() {
         </div>
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Ngăn kéo điều hướng dành cho thiết bị di động (< lg) */}
       {mobileMenuOpen && (
         <div className="lg:hidden bg-[#FFFAF0] border-t border-[#ebdcd0] px-4 py-4 space-y-3 shadow-lg animate-in fade-in slide-in-from-top-1 duration-150">
           <div className="pb-2 border-b border-[#ebdcd0]">
@@ -519,7 +536,7 @@ export default function Navbar() {
               </Link>
             </div>
 
-            {/* STT 11: Link to /best-seller */}
+            {/* Liên kết trang Món bán chạy */}
             <Link
               href="/best-seller"
               onClick={() => setMobileMenuOpen(false)}
@@ -559,7 +576,7 @@ export default function Navbar() {
               </span>
             </Link>
 
-            {/* STT 4: Red dot badge */}
+            {/* Liên kết trang Liên hệ & CSKH kèm chấm đỏ thông báo chưa đọc */}
             <Link
               href="/contact"
               onClick={() => setMobileMenuOpen(false)}
@@ -575,7 +592,7 @@ export default function Navbar() {
             </Link>
           </div>
 
-          {/* User Info & Wallet in Mobile */}
+          {/* Khối thông tin tài khoản & số dư ví trong menu mobile */}
           {user ? (
             <div className="pt-3 border-t border-[#dddddd] space-y-2">
               <div className="px-2 py-2 bg-red-50/70 rounded-[8px] flex items-center justify-between text-[13px]">

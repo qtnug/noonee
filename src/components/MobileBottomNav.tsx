@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component thanh điều hướng cố định dưới đáy màn hình cho thiết bị di động (MobileBottomNav).
+ * Hiển thị 5 lối tắt chính trên mobile (Trang chủ, Thực đơn, Đơn nhóm -10%, Đơn hàng và Giỏ hàng)
+ * kèm hiệu ứng rung/nảy số lượng khi giỏ hàng thay đổi.
+ */
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -12,11 +18,16 @@ import {
 } from 'react-icons/ci';
 import { useCart } from '@/context/CartContext';
 
+/**
+ * Thanh điều hướng dưới cùng chỉ hiển thị ở kích thước màn hình nhỏ (< md).
+ * Tự động ẩn tại khu vực quản trị (/admin) và trang gọi món QR tại bàn (/dine-in).
+ */
 export default function MobileBottomNav() {
   const pathname = usePathname();
   const { totalItems, setIsCartOpen } = useCart();
   const [isCartBumping, setIsCartBumping] = useState(false);
 
+  // Kích hoạt hiệu ứng phóng to nhẹ biểu tượng giỏ hàng mỗi khi tổng số món thay đổi (> 0)
   useEffect(() => {
     if (totalItems > 0) {
       setIsCartBumping(true);
@@ -25,11 +36,12 @@ export default function MobileBottomNav() {
     }
   }, [totalItems]);
 
-  // Hide on admin and standalone QR dine-in pages
+  // Ẩn thanh điều hướng dưới đáy trên trang quản trị và trang gọi món tại bàn bằng QR
   if (pathname.startsWith('/admin') || pathname.startsWith('/dine-in')) {
     return null;
   }
 
+  // Cấu hình 4 tab điều hướng trang chính
   const navItems = [
     {
       name: 'Trang chủ',
@@ -85,7 +97,7 @@ export default function MobileBottomNav() {
           );
         })}
 
-        {/* 5th Tab: Cart Button with live count */}
+        {/* Tab thứ 5: Nút mở ngăn kéo giỏ hàng kèm huy hiệu đếm số lượng món */}
         <button
           type="button"
           onClick={() => setIsCartOpen(true)}

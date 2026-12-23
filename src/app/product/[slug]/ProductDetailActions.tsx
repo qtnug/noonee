@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Component thao tác đặt món trên trang chi tiết sản phẩm (ProductDetailActions).
+ * Thuộc tính năng: Chi tiết món ăn & Giỏ hàng của NooNee Food.
+ * Cho phép chọn topping, nhập ghi chú món, điều chỉnh số lượng, kiểm tra chi nhánh phục vụ,
+ * thêm vào giỏ hàng hoặc chuyển thẳng đến trang thanh toán.
+ */
+
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -20,21 +27,29 @@ import { isProductAvailableAtBranch } from '@/lib/cartUtils';
 import { formatVND } from '@/lib/utils';
 import { getAvailableToppings } from '@/components/ProductOptionsModal';
 
+/**
+ * Hiển thị bộ chọn topping, ghi chú món ăn, bộ đếm số lượng và nút Thêm vào giỏ / Mua ngay.
+ * @param product - Thông tin chi tiết món ăn đang xem.
+ */
 export default function ProductDetailActions({ product }: { product: Product }) {
   const router = useRouter();
   const { addToCart } = useCart();
   const { currentBranch, selectBranch } = useBranch();
+  // Trạng thái cấu hình món ăn do người dùng lựa chọn
   const [quantity, setQuantity] = useState(1);
   const [selectedToppings, setSelectedToppings] = useState<ProductTopping[]>([]);
   const [itemNote, setItemNote] = useState('');
   const [added, setAdded] = useState(false);
 
+  // Kiểm tra món ăn có được phục vụ tại chi nhánh hiện tại hay không
   const isServedAtCurrentBranch = isProductAvailableAtBranch(product, currentBranch.id);
   const requiredBranchLabel =
     product.branchId === 2 ? 'Cơ sở 2 (269 Cầu Giấy)' : 'Cơ sở 1 (120 Yên Lãng)';
 
+  // Lấy danh sách topping khả dụng tương ứng với món ăn
   const toppings: ProductTopping[] = getAvailableToppings(product);
 
+  // Bật/tắt lựa chọn một topping trong danh sách đã chọn
   const toggleTopping = (topping: ProductTopping) => {
     setSelectedToppings((prev) => {
       const exists = prev.some((t) => t.id === topping.id);
@@ -46,16 +61,19 @@ export default function ProductDetailActions({ product }: { product: Product }) 
     });
   };
 
+  // Tính tổng tiền topping, đơn giá 1 phần và tổng tiền theo số lượng
   const toppingsTotal = selectedToppings.reduce((sum, t) => sum + (t.price || 0), 0);
   const itemUnitPrice = product.price + toppingsTotal;
   const totalPrice = itemUnitPrice * quantity;
 
+  // Thêm món vào giỏ hàng và hiển thị trạng thái "Đã thêm" trong 2 giây
   const handleAdd = () => {
     addToCart(product, quantity, selectedToppings, itemNote.trim());
     setAdded(true);
     setTimeout(() => setAdded(false), 2000);
   };
 
+  // Thêm món vào giỏ hàng và điều hướng ngay tới trang thanh toán
   const handleBuyNow = () => {
     addToCart(product, quantity, selectedToppings, itemNote.trim());
     router.push('/checkout');
@@ -63,7 +81,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
 
   return (
     <div className="space-y-6 pt-6 border-t border-[#dddddd]">
-      {/* 1. TOPPINGS & OPTIONS SELECTOR (Item 14: Tùy chọn) */}
+      {/* 1. Khu vực chọn topping & tùy chọn thêm */}
       {toppings.length > 0 && (
         <div className="space-y-3 bg-[#f8fafc] p-4 sm:p-5 rounded-[10px] border border-[#dddddd]">
           <div className="flex items-center justify-between">
@@ -121,7 +139,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
         </div>
       )}
 
-      {/* 2. ITEM CULINARY NOTE (Item 14: Ghi chú) */}
+      {/* 2. Ô nhập ghi chú riêng cho món ăn */}
       <div className="space-y-1.5">
         <label className="text-[13px] font-semibold text-[#181d26] flex items-center gap-1.5">
           <PenLine className="w-3.5 h-3.5 text-[#A30029]" />
@@ -137,7 +155,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
         />
       </div>
 
-      {/* 3. QUANTITY & TOTAL PRICE BAR */}
+      {/* 3. Thanh điều chỉnh số lượng, hiển thị tổng tiền và nút đặt món (hoặc cảnh báo sai chi nhánh) */}
       {!isServedAtCurrentBranch ? (
         <div className="bg-amber-50 p-4 rounded-[10px] border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-[13px] text-amber-900">
@@ -171,7 +189,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
         </div>
 
         <div className="flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
-          {/* Quantity Stepper */}
+          {/* Bộ tăng/giảm số lượng món */}
           <div className="flex items-center border border-[#dddddd] rounded-[6px] bg-white h-11 px-1 shrink-0">
             <button
               type="button"
@@ -194,7 +212,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
             </button>
           </div>
 
-          {/* Add to Cart Button */}
+          {/* Nút thêm món vào giỏ hàng */}
           <button
             type="button"
             onClick={handleAdd}
@@ -216,7 +234,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
             )}
           </button>
 
-          {/* Buy Now Button (Item 15) */}
+          {/* Nút mua ngay chuyển thẳng tới trang thanh toán */}
           <button
             type="button"
             onClick={handleBuyNow}

@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Trang quản lý tài khoản nhân sự trong khu vực Quản trị (Admin) của NooNee Food.
+ * Chức năng chính:
+ * - Hiển thị danh sách tài khoản Quản lý cơ sở và Nhân viên, lọc theo chi nhánh đang chọn trên thanh điều hướng, vai trò và từ khóa tìm kiếm.
+ * - Mở tài khoản nhân sự mới, chỉnh sửa thông tin / đặt lại mật khẩu / phân quyền vai trò và cơ sở làm việc.
+ * - Tạm khóa hoặc mở lại trạng thái hoạt động của tài khoản, và xóa tài khoản (ngoại trừ tài khoản Tổng quản lý `admin`).
+ */
+
 import React, { useEffect, useState } from 'react';
 import {
   CiCirclePlus as Plus,
@@ -18,7 +26,12 @@ import { User } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 
+/**
+ * Component chính của trang Quản lý tài khoản nhân sự (`/admin/accounts`).
+ * Quản lý trạng thái danh sách tài khoản, bộ lọc tìm kiếm/vai trò, và các modal thêm/sửa/xóa tài khoản.
+ */
 export default function AdminAccountsPage() {
+  // Lấy chi nhánh đang được chọn từ Context của Admin Header ('all' | '1' | '2')
   const { adminBranch } = useAdminBranch();
   const [accounts, setAccounts] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -26,7 +39,7 @@ export default function AdminAccountsPage() {
   const [roleFilter, setRoleFilter] = useState<'all' | 'manager' | 'staff'>('all');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Add / Edit Modal State
+  // Trạng thái của Modal Thêm mới / Chỉnh sửa tài khoản và dữ liệu biểu mẫu
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [formUsername, setFormUsername] = useState('');
@@ -40,15 +53,17 @@ export default function AdminAccountsPage() {
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Delete Confirmation Modal State
+  // Trạng thái của Modal xác nhận xóa tài khoản
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  /** Hiển thị thông báo nhanh (toast) ở góc dưới màn hình và tự ẩn sau 3 giây */
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  /** Gọi API lấy toàn bộ danh sách tài khoản nhân sự (không dùng cache để luôn đồng bộ trạng thái mới nhất) */
   const fetchAccounts = async () => {
     try {
       const res = await fetch('/api/admin/users', { cache: 'no-store' });
@@ -63,10 +78,12 @@ export default function AdminAccountsPage() {
     }
   };
 
+  // Tải danh sách tài khoản ngay khi trang được mount lần đầu
   useEffect(() => {
     fetchAccounts();
   }, []);
 
+  /** Đặt lại toàn bộ trường nhập liệu về giá trị mặc định và mở Modal tạo tài khoản mới */
   const openCreateModal = () => {
     setEditingUser(null);
     setFormUsername('');
@@ -75,12 +92,14 @@ export default function AdminAccountsPage() {
     setFormFullName('');
     setFormPhone('');
     setFormRole('staff');
+    // Mặc định gán cơ sở theo chi nhánh đang chọn trên thanh header (nếu đang chọn Cơ sở 2)
     setFormBranchId(adminBranch === '2' ? 2 : 1);
     setFormIsActive(true);
     setFormError('');
     setIsModalOpen(true);
   };
 
+  /** Nạp thông tin tài khoản hiện có vào form và mở Modal ở chế độ chỉnh sửa */
   const openEditModal = (u: User) => {
     setEditingUser(u);
     setFormUsername(u.username);
@@ -95,6 +114,11 @@ export default function AdminAccountsPage() {
     setIsModalOpen(true);
   };
 
+  /**
+   * Xử lý lưu tài khoản khi submit form:
+   * - Nếu đang sửa (`editingUser`): gửi PATCH, không cho phép đổi role/branchId/isActive của Tổng quản lý (`admin`), chỉ cập nhật mật khẩu nếu có nhập mới.
+   * - Nếu tạo mới: gửi POST với `username` được chuẩn hóa chữ thường và cắt khoảng trắng.
+   */
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -102,6 +126,7 @@ export default function AdminAccountsPage() {
 
     try {
       if (editingUser) {
+        // Cập nhật tài khoản hiện có; giữ nguyên phân quyền & trạng thái nếu là Tổng quản lý
         const res = await fetch(`/api/admin/users/${editingUser.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -120,6 +145,7 @@ export default function AdminAccountsPage() {
         }
         showToast(`Đã cập nhật tài khoản "${editingUser.username}"`);
       } else {
+        // Tạo mới tài khoản nhân viên hoặc quản lý cơ sở
         const res = await fetch('/api/admin/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -148,6 +174,7 @@ export default function AdminAccountsPage() {
     }
   };
 
+  /** Bật/tắt nhanh trạng thái hoạt động (Đang mở <-> Tạm khóa); chặn thao tác đối với tài khoản Tổng quản lý */
   const handleToggleActive = async (u: User) => {
     if (u.role === 'admin') return;
     const nextActive = u.isActive === false;
@@ -171,6 +198,7 @@ export default function AdminAccountsPage() {
     }
   };
 
+  /** Gửi yêu cầu xóa vĩnh viễn tài khoản đang được chọn trong modal xác nhận */
   const handleConfirmDelete = async () => {
     if (!deletingUser) return;
     setIsDeleting(true);
@@ -193,18 +221,21 @@ export default function AdminAccountsPage() {
     }
   };
 
+  // Lọc danh sách tài khoản theo: (1) chi nhánh trên header, (2) tab vai trò, (3) từ khóa tìm kiếm
   const filteredAccounts = accounts.filter((u) => {
-    // Isolate by top header branch dropdown
+    // Tách biệt dữ liệu theo chi nhánh được chọn ở dropdown trên thanh header (ẩn tài khoản Tổng quản lý khi xem từng cơ sở)
     if (adminBranch === '1') {
       if (u.role === 'admin' || u.branchId !== 1) return false;
     } else if (adminBranch === '2') {
       if (u.role === 'admin' || u.branchId !== 2) return false;
     }
 
+    // Lọc theo vai trò (Quản lý cơ sở / Nhân viên)
     if (roleFilter !== 'all' && u.role !== roleFilter) {
       return false;
     }
 
+    // Lọc theo tên đăng nhập, họ tên hoặc số điện thoại
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       const matchUser = u.username.toLowerCase().includes(q);
@@ -216,12 +247,13 @@ export default function AdminAccountsPage() {
     return true;
   });
 
+  // Thống kê số lượng nhân viên và quản lý trong danh sách đang hiển thị
   const staffCount = filteredAccounts.filter((u) => u.role === 'staff').length;
   const managerCount = filteredAccounts.filter((u) => u.role === 'manager').length;
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Header */}
+      {/* Tiêu đề trang và nút mở modal tạo tài khoản mới */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Quản lý tài khoản nhân sự</h1>
@@ -240,7 +272,7 @@ export default function AdminAccountsPage() {
         </button>
       </div>
 
-      {/* Toast */}
+      {/* Thông báo Toast nổi ở góc dưới bên phải */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#181d26] text-white px-4 py-3 rounded-[8px] shadow-lg flex items-center gap-2.5 text-[13px] animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 text-[#39bf45]" />
@@ -248,7 +280,7 @@ export default function AdminAccountsPage() {
         </div>
       )}
 
-      {/* Search & Role Filter Bar */}
+      {/* Thanh tìm kiếm theo từ khóa và bộ lọc theo vai trò */}
       <div className="bg-white p-3.5 sm:p-4 rounded-[10px] border border-[#dddddd] flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-[#9297a0] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -283,7 +315,7 @@ export default function AdminAccountsPage() {
         </div>
       </div>
 
-      {/* Accounts Table */}
+      {/* Bảng danh sách tài khoản nhân sự */}
       <div className="bg-white rounded-[10px] border border-[#dddddd] overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-[13px] text-[#41454d] flex items-center justify-center gap-2">
@@ -427,7 +459,7 @@ export default function AdminAccountsPage() {
         )}
       </div>
 
-      {/* Create / Edit Account Modal */}
+      {/* Modal Tạo mới / Chỉnh sửa tài khoản nhân sự */}
       {isModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
@@ -550,7 +582,7 @@ export default function AdminAccountsPage() {
                     </div>
                   </div>
 
-                  {/* Role Permissions Summary Box */}
+                  {/* Khung tóm tắt mô tả quyền hạn tương ứng với vai trò đang chọn */}
                   <div className="p-3 rounded-[8px] bg-[#f8fafc] border border-[#dddddd] text-[12px] text-[#41454d] space-y-1">
                     {formRole === 'staff' ? (
                       <>
@@ -610,7 +642,7 @@ export default function AdminAccountsPage() {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+      {/* Modal xác nhận xóa tài khoản */}
       {deletingUser && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"

@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Thanh toán & Đặt hàng (/checkout) của NooNee Food.
+ * Hỗ trợ luồng đặt đơn cá nhân và đặt đơn nhóm (thông qua `groupCode`),
+ * tính khoảng cách giao hàng Goong trong bán kính 15km, áp dụng hệ thống 2 mã ưu đãi
+ * (1 mã giảm đồ ăn + 1 mã freeship), trừ ví ảo NooNee Pay và chọn thanh toán VietQR hoặc COD.
+ */
+
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -32,9 +39,15 @@ import AddressAutocompleteInput from '@/components/AddressAutocompleteInput';
 import { DistanceCalculationResult } from '@/lib/goong';
 import { useBranch } from '@/context/BranchContext';
 
+/**
+ * Nội dung chính của trang thanh toán.
+ * Quản lý thông tin người nhận, tính phí ship theo địa chỉ/chi nhánh,
+ * kiểm tra hợp lệ mã giảm giá, tính toán hóa đơn và gửi đơn hàng lên `/api/orders`.
+ */
 function CheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  // Nếu có `groupCode` trên URL thì trang chạy ở chế độ thanh toán Đơn nhóm
   const groupCodeParam = searchParams.get('groupCode');
 
   const { cart, totalPrice, clearCart, isLoaded: isCartLoaded } = useCart();
@@ -42,10 +55,12 @@ function CheckoutContent() {
   const { currentBranch } = useBranch();
   const toast = useToast();
 
+  // Trạng thái đơn nhóm và danh mục sản phẩm dùng để tra cứu category/featured khi kiểm tra coupon đơn nhóm
   const [groupOrder, setGroupOrder] = useState<GroupOrder | null>(null);
   const [groupCatalog, setGroupCatalog] = useState<Product[]>([]);
   const [isLoadingGroup, setIsLoadingGroup] = useState(false);
 
+  // Thông tin người nhận và phương thức thanh toán
   const [customerName, setCustomerName] = useState(user?.fullName || '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [deliveryAddress, setDeliveryAddress] = useState(user?.address || '');
@@ -55,7 +70,7 @@ function CheckoutContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Coupon state - dual coupon system: 1 food discount + 1 freeship
+  // Trạng thái mã giảm giá - hệ thống 2 khe: tối đa 1 mã giảm đồ ăn + 1 mã freeship
   const [couponInput, setCouponInput] = useState('');
   const [appliedFoodCoupon, setAppliedFoodCoupon] = useState<Coupon | null>(null);
   const [foodDiscountAmount, setFoodDiscountAmount] = useState(0);
@@ -68,15 +83,18 @@ function CheckoutContent() {
   const [couponsLoading, setCouponsLoading] = useState(true);
   const [couponsError, setCouponsError] = useState('');
   const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
-  // couponSlot tracks which slot user is currently selecting for
+  // Biến `couponSlot` theo dõi khe mã ưu đãi mà người dùng đang mở modal để chọn
   const [couponSlot, setCouponSlot] = useState<'food' | 'freeship'>('food');
   const [isNewUser, setIsNewUser] = useState(true);
   const [tierInfo, setTierInfo] = useState<MembershipTierInfo | null>(null);
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [useWallet, setUseWallet] = useState<boolean>(false);
+  // Trường honeypot ẩn dùng để phát hiện và chặn bot tự động submit form
   const [hpBotTrap, setHpBotTrap] = useState('');
 
-  // Fetch active coupons from database
+  /**
+   * Tải danh sách mã giảm giá đang kích hoạt từ cơ sở dữ liệu.
+   */
   const fetchActiveCoupons = () => {
     setCouponsLoading(true);
     setCouponsError('');
@@ -97,7 +115,7 @@ function CheckoutContent() {
   };
 
   const restoredCouponRef = useRef(false);
-  // Restore coupon if returning from cancelled payment (wait until cart, auth, and group load)
+  // Khôi phục mã giảm giá nếu khách quay lại từ giao dịch thanh toán bị hủy (chờ giỏ hàng, auth và đơn nhóm tải xong)
   useEffect(() => {
     if (restoredCouponRef.current || isLoading || isLoadingGroup || !isCartLoaded) return;
     if (groupCodeParam && !groupOrder) return;
@@ -111,11 +129,12 @@ function CheckoutContent() {
     } catch (e) {}
   }, [isLoading, isLoadingGroup, isCartLoaded, groupCodeParam, groupOrder]);
 
+  // Tải danh sách mã giảm giá khả dụng ngay khi mở trang thanh toán
   useEffect(() => {
     fetchActiveCoupons();
   }, []);
 
-  // Fetch Group Order if groupCode param is present
+  // Tải chi tiết Đơn nhóm và danh mục món ăn nếu URL có tham số groupCode
   useEffect(() => {
     if (groupCodeParam) {
       setIsLoadingGroup(true);
@@ -127,6 +146,7 @@ function CheckoutContent() {
             return;
           }
           setGroupOrder(d.data);
+          // Điền sẵn tên trưởng nhóm làm người nhận nếu ô họ tên đang trống
           if (!customerName && d.data.hostName) {
             setCustomerName(d.data.hostName);
           }
@@ -137,6 +157,7 @@ function CheckoutContent() {
         })
         .finally(() => setIsLoadingGroup(false));
 
+      // Tải danh mục món để lấy thông tin categoryId/isFeatured cho việc kiểm tra điều kiện mã giảm giá
       fetch('/api/products?limit=200')
         .then((r) => r.json())
         .then((d) => {
@@ -148,6 +169,7 @@ function CheckoutContent() {
     }
   }, [groupCodeParam]);
 
+  // Đồng bộ thông tin người dùng, kiểm tra trạng thái khách hàng mới, hạng thành viên và số dư ví
   useEffect(() => {
     if (user?.id) {
       if (!customerName) setCustomerName(user.fullName || '');
@@ -172,7 +194,7 @@ function CheckoutContent() {
         .catch(() => {});
     }
 
-    // Auto-populate from localStorage if not provided
+    // Tự động điền SĐT và địa chỉ đã lưu từ localStorage nếu chưa có thông tin
     if (typeof window !== 'undefined') {
       const savedPhone = localStorage.getItem('noonee_saved_phone');
       if (savedPhone && !customerPhone) setCustomerPhone(savedPhone);
@@ -181,6 +203,10 @@ function CheckoutContent() {
     }
   }, [user]);
 
+  /**
+   * Đổi phương thức thanh toán giữa VietQR (Sepay) và COD.
+   * Tự động gỡ mã giảm đồ ăn nếu mã đó chỉ áp dụng riêng cho VietQR mà khách chuyển sang COD.
+   */
   const handlePaymentMethodChange = (method: 'Sepay' | 'COD') => {
     setPaymentMethod(method);
     if (appliedFoodCoupon && appliedFoodCoupon.requiresVietQR && method !== 'Sepay') {
@@ -191,6 +217,7 @@ function CheckoutContent() {
     }
   };
 
+  // Xác định chi nhánh xuất món: nếu là đơn nhóm thì khóa theo chi nhánh của phòng nhóm
   const effectiveBranch = useMemo(
     () => (groupOrder ? getBranchById(groupOrder.branchId ?? currentBranch.id) : currentBranch),
     [groupOrder, currentBranch]
@@ -198,20 +225,30 @@ function CheckoutContent() {
 
   const [distanceData, setDistanceData] = useState<DistanceCalculationResult | null>(null);
   const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
+  // Kiểm tra điều kiện vượt phạm vi giao hàng tối đa 15km
   const isOutOfRange = Boolean(distanceData && (distanceData.isOutOfRange || distanceData.distanceKm > 15));
 
+  /**
+   * Callback nhận kết quả khoảng cách và phí ship từ ô gợi ý địa chỉ Goong.
+   */
   const handleDistanceCalculated = useCallback((dist: DistanceCalculationResult | null) => {
     setDistanceData(dist);
     setIsCalculatingDistance(false);
   }, []);
 
+  /**
+   * Callback cập nhật trạng thái đang tính toán khoảng cách giao hàng.
+   */
   const handleCalculatingChange = useCallback((isCalc: boolean) => {
     setIsCalculatingDistance(isCalc);
   }, []);
 
+  // Tạm tính tiền món ăn theo đơn nhóm hoặc giỏ hàng cá nhân
   const effectiveTotalPrice = groupOrder ? (groupOrder.subtotal || 0) : totalPrice;
 
+  // Phí giao hàng gốc mặc định 15.000đ khi chưa có kết quả đo khoảng cách
   const baseShippingFee = distanceData ? distanceData.shippingFee : 15000;
+  // Tính toán toàn bộ các khoản giảm giá, phí ship, khấu trừ ví và tổng tiền cuối cùng
   const pricing = calculateOrderPricing({
     subtotal: effectiveTotalPrice,
     baseShippingFee,
@@ -237,8 +274,10 @@ function CheckoutContent() {
   const walletDeduction = pricing.walletDeduction;
   const finalTotal = pricing.finalTotal;
   const isFullyCoveredByWallet = pricing.isFullyPaidByWallet;
+  // Nếu ví thanh toán 100% đơn hàng thì truyền phương thức 'Wallet' khi kiểm tra mã giảm giá
   const effectiveValidationPaymentMethod = isFullyCoveredByWallet ? 'Wallet' : paymentMethod;
 
+  // Chuẩn hóa danh sách món ăn để kiểm tra điều kiện sản phẩm/danh mục của mã giảm giá
   const cartProductItems = useMemo(() => {
     if (groupOrder) {
       const catalogMap = new Map(groupCatalog.map((p) => [p.id, p]));
@@ -260,7 +299,7 @@ function CheckoutContent() {
     }));
   }, [groupOrder, groupCatalog, cart]);
 
-  // Sorted food coupons with discount recommendation
+  // Sắp xếp mã giảm đồ ăn: ưu tiên mã hợp lệ trước, sau đó theo mức giảm giá giảm dần
   const sortedFoodCoupons = useMemo(() => {
     const list = allCoupons.filter(c => c.couponType === 'food_discount' || !c.couponType);
     return list.map((c) => {
@@ -277,7 +316,7 @@ function CheckoutContent() {
     });
   }, [allCoupons, effectiveTotalPrice, effectiveValidationPaymentMethod, isNewUser, tierInfo, cartProductItems]);
 
-  // Sorted freeship coupons
+  // Sắp xếp mã freeship: đưa các mã đủ điều kiện áp dụng lên đầu danh sách
   const sortedFreeshipCoupons = useMemo(() => {
     const list = allCoupons.filter(c => c.couponType === 'freeship');
     return list.map((c) => {
@@ -294,19 +333,21 @@ function CheckoutContent() {
     });
   }, [allCoupons, effectiveTotalPrice, effectiveValidationPaymentMethod, isNewUser, tierInfo, cartProductItems]);
 
+  // Gợi ý mã giảm đồ ăn tiết kiệm nhiều nhất đang hợp lệ
   const bestFoodCoupon = useMemo(() => {
     const first = sortedFoodCoupons[0];
     if (first && first.check.valid && first.discountAmount > 0) return first;
     return null;
   }, [sortedFoodCoupons]);
 
+  // Gợi ý mã freeship hợp lệ đầu tiên
   const bestFreeshipCoupon = useMemo(() => {
     const first = sortedFreeshipCoupons[0];
     if (first && first.check.valid) return first;
     return null;
   }, [sortedFreeshipCoupons]);
 
-  // Revalidate food coupon if subtotal, payment method, or full wallet coverage changes
+  // Tự động kiểm tra lại mã giảm đồ ăn khi tổng tiền, phương thức thanh toán hoặc trạng thái ví chi trả 100% thay đổi
   useEffect(() => {
     if (appliedFoodCoupon && effectiveTotalPrice > 0) {
       const recheck = validateCoupon(
@@ -337,7 +378,7 @@ function CheckoutContent() {
     }
   }, [effectiveTotalPrice, effectiveValidationPaymentMethod, isFullyCoveredByWallet, isNewUser, tierInfo, appliedFoodCoupon, cartProductItems, toast]);
 
-  // Revalidate freeship coupon if subtotal, payment method, or full wallet coverage changes
+  // Tự động kiểm tra lại mã freeship khi tổng tiền, phương thức thanh toán hoặc trạng thái ví chi trả 100% thay đổi
   useEffect(() => {
     if (appliedFreeshipCoupon && effectiveTotalPrice > 0) {
       const recheck = validateCoupon(
@@ -365,6 +406,9 @@ function CheckoutContent() {
     }
   }, [effectiveTotalPrice, effectiveValidationPaymentMethod, isFullyCoveredByWallet, isNewUser, tierInfo, appliedFreeshipCoupon, cartProductItems, toast]);
 
+  /**
+   * Kiểm tra và áp dụng mã giảm giá (đồ ăn hoặc freeship) thông qua API `/api/coupons/validate`.
+   */
   const handleApplyCoupon = async (codeToApply?: string) => {
     const code = (codeToApply || couponInput).trim().toUpperCase();
     setCouponError('');
@@ -398,6 +442,7 @@ function CheckoutContent() {
       const coupon: Coupon = data.coupon;
       const isFreeship = coupon.couponType === 'freeship';
 
+      // Gán mã vào đúng khe freeship hoặc khe giảm đồ ăn
       if (isFreeship) {
         setAppliedFreeshipCoupon(coupon);
         setFreeshipDiscountAmount(data.discountAmount);
@@ -416,6 +461,9 @@ function CheckoutContent() {
     }
   };
 
+  /**
+   * Gỡ mã giảm đồ ăn đang áp dụng.
+   */
   const handleRemoveFoodCoupon = () => {
     setAppliedFoodCoupon(null);
     setFoodDiscountAmount(0);
@@ -423,6 +471,9 @@ function CheckoutContent() {
     setCouponError('');
   };
 
+  /**
+   * Gỡ mã freeship đang áp dụng.
+   */
   const handleRemoveFreeshipCoupon = () => {
     setAppliedFreeshipCoupon(null);
     setFreeshipDiscountAmount(0);
@@ -430,6 +481,7 @@ function CheckoutContent() {
     setCouponError('');
   };
 
+  // Trạng thái chờ tải thông tin tài khoản hoặc dữ liệu đơn nhóm
   if (isLoading || isLoadingGroup) {
     return (
       <div className="max-w-md mx-auto px-4 py-24 text-center">
@@ -439,6 +491,7 @@ function CheckoutContent() {
     );
   }
 
+  // Bắt buộc đăng nhập trước khi tiến hành đặt hàng
   if (!user) {
     return (
       <div className="max-w-md mx-auto px-4 py-24 text-center space-y-4">
@@ -467,6 +520,7 @@ function CheckoutContent() {
     );
   }
 
+  // Chặn vào trang thanh toán nếu giỏ hàng cá nhân trống và không phải đơn nhóm
   if (cart.length === 0 && !groupOrder) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-24 text-center space-y-4">
@@ -482,6 +536,11 @@ function CheckoutContent() {
     );
   }
 
+  /**
+   * Xử lý gửi đơn hàng khi người dùng nhấn nút xác nhận thanh toán.
+   * Thực hiện validate đầu vào, tính khoảng cách dự phòng nếu cần, kiểm tra bán kính 15km,
+   * chuẩn hóa danh sách món ăn và điều hướng sau khi tạo đơn thành công.
+   */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -498,7 +557,7 @@ function CheckoutContent() {
 
     setIsSubmitting(true);
     try {
-      // Safety fallback: if distanceData is still not present, calculate it right before submission
+      // Phương án dự phòng: nếu chưa có distanceData (ví dụ người dùng dán nhanh địa chỉ) thì gọi API tính ngay trước khi gửi đơn
       let currentDistanceData = distanceData;
       if (!currentDistanceData && deliveryAddress.trim()) {
         try {
@@ -521,12 +580,14 @@ function CheckoutContent() {
         }
       }
 
+      // Từ chối nhận đơn nếu địa chỉ giao nằm ngoài bán kính phục vụ 15km của chi nhánh
       if (currentDistanceData && (currentDistanceData.isOutOfRange || currentDistanceData.distanceKm > 15)) {
         setErrorMsg(`Rất tiếc, quán chỉ nhận giao hàng trong bán kính 15km từ ${effectiveBranch.shortName}. Địa chỉ hiện tại cách quán ${currentDistanceData.distanceText}. Vui lòng chọn địa chỉ nhận món gần hơn hoặc đổi cơ sở.`);
         setIsSubmitting(false);
         return;
       }
 
+      // Tính lại bảng giá cuối cùng dựa trên phí ship thực tế vừa xác nhận
       const submitPricing = calculateOrderPricing({
         subtotal: effectiveTotalPrice,
         baseShippingFee: currentDistanceData ? currentDistanceData.shippingFee : baseShippingFee,
@@ -544,6 +605,7 @@ function CheckoutContent() {
         useWallet,
       });
 
+      // Chuyển đổi danh sách món từ từng thành viên đơn nhóm kèm topping và ghi chú tên thành viên
       const groupItems = groupOrder
         ? groupOrder.members.flatMap((m) =>
             (m.items || []).map((it) => {
@@ -623,12 +685,12 @@ function CheckoutContent() {
         throw new Error(data?.message || 'Lỗi khi tạo đơn hàng');
       }
 
-      // Clear the individual cart if not a group order
+      // Chỉ xóa giỏ hàng cá nhân nếu không phải đang thanh toán đơn nhóm
       if (!groupOrder) {
         clearCart();
       }
 
-      // Automatically save address & phone for next orders (STT 10)
+      // Tự động lưu địa chỉ và số điện thoại cho những lần đặt hàng sau (STT 10)
       if (typeof window !== 'undefined') {
         if (deliveryAddress.trim()) localStorage.setItem('noonee_saved_address', deliveryAddress.trim());
         if (customerPhone.trim()) localStorage.setItem('noonee_saved_phone', customerPhone.trim());
@@ -645,7 +707,7 @@ function CheckoutContent() {
         }).catch(() => {});
       }
 
-      // Redirect based on authoritative server payment result
+      // Điều hướng dựa trên kết quả thanh toán xác thực từ máy chủ
       if (Boolean(data.fullyPaidByWallet)) {
         router.push(`/orders/${data.data.orderCode}`);
       } else if (paymentMethod === 'Sepay') {
@@ -663,7 +725,7 @@ function CheckoutContent() {
   return (
     <div className="bg-[#FFFAF0] min-h-screen py-6 sm:py-10 pb-20 md:pb-10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Header */}
+        {/* Phần tiêu đề trang thanh toán & nút quay lại */}
         <div className="flex items-center gap-3 sm:gap-4 pb-4 sm:pb-6 border-b border-[#dddddd]">
           <Link
             href={groupOrder ? `/group/${groupOrder.code}` : '/cart'}
@@ -690,7 +752,7 @@ function CheckoutContent() {
         )}
 
         <form onSubmit={handleSubmit}>
-          {/* Honeypot Bot Trap (STT 1) */}
+          {/* Trường bẫy bot ẩn (Honeypot Bot Trap - STT 1) */}
           <input
             type="text"
             name="hp_bot_trap"
@@ -702,9 +764,9 @@ function CheckoutContent() {
           />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
-            {/* Form Fields */}
+            {/* Cột trái: Các khối nhập thông tin giao hàng và chọn phương thức thanh toán */}
             <div className="lg:col-span-7 space-y-5 sm:space-y-6">
-              {/* Customer Info Card */}
+              {/* Khối 1: Thông tin người nhận và địa chỉ giao hàng */}
               <div className="bg-white rounded-[10px] p-4 sm:p-8 border border-[#dddddd] space-y-4 sm:space-y-5">
                 <h2 className="text-[15px] sm:text-[16px] font-semibold text-[#181d26]">
                   1. Thông tin người nhận ({groupOrder ? 'Trưởng nhóm' : 'Khách hàng'})
@@ -740,7 +802,7 @@ function CheckoutContent() {
                   </div>
                 </div>
 
-                {/* Branch Origin Info (Display only, no switching) */}
+                {/* Thông tin chi nhánh xuất món (chỉ hiển thị cố định, không cho đổi tại màn checkout) */}
                 <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-[13px] text-gray-700 flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[#A30029] shrink-0" />
                   <span>
@@ -788,13 +850,13 @@ function CheckoutContent() {
                 </div>
               </div>
 
-              {/* Payment Method Card */}
+              {/* Khối 2: Chọn phương thức thanh toán và tùy chọn dùng ví ảo */}
               <div className="bg-white rounded-[10px] p-4 sm:p-8 border border-[#dddddd] space-y-4">
                 <h2 className="text-[15px] sm:text-[16px] font-semibold text-[#181d26]">
                   2. Chọn phương thức thanh toán
                 </h2>
 
-                {/* Virtual Wallet with On/Off Switch (STT 6) */}
+                {/* Thẻ Ví ảo NooNee Pay kèm công tắc Bật/Tắt khấu trừ số dư (STT 6) */}
                 {walletBalance > 0 && (
                   <div className={`p-4 rounded-[10px] border transition-all ${useWallet ? 'bg-gradient-to-r from-blue-50/70 to-emerald-50/70 border-blue-300 shadow-xs' : 'bg-[#f8fafc] border-[#dddddd]'}`}>
                     <div className="flex items-center justify-between gap-3">
@@ -815,7 +877,7 @@ function CheckoutContent() {
                         </div>
                       </div>
 
-                      {/* On / Off Toggle Switch */}
+                      {/* Công tắc Bật / Tắt sử dụng ví ảo */}
                       <button
                         type="button"
                         role="switch"
@@ -870,7 +932,7 @@ function CheckoutContent() {
                           Chọn phương thức thanh toán cho phần tiền còn lại ({formatVND(finalTotal)}):
                         </p>
                       )}
-                  {/* Sepay Option */}
+                  {/* Tùy chọn chuyển khoản qua VietQR (Sepay) */}
                   <label
                     onClick={() => handlePaymentMethodChange('Sepay')}
                     className={`flex items-start gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-[10px] border cursor-pointer transition ${
@@ -909,7 +971,7 @@ function CheckoutContent() {
                     />
                   </label>
 
-                  {/* COD Option */}
+                  {/* Tùy chọn thanh toán tiền mặt khi nhận hàng (COD) */}
                   <label
                     onClick={() => handlePaymentMethodChange('COD')}
                     className={`flex items-start gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-[10px] border cursor-pointer transition ${
@@ -943,7 +1005,7 @@ function CheckoutContent() {
               </div>
             </div>
 
-            {/* Right Summary */}
+            {/* Cột phải: Tóm tắt đơn hàng, mã ưu đãi và hóa đơn chi tiết */}
             <div className="lg:col-span-5 bg-[#fdf2f2]/30 rounded-[10px] p-4 sm:p-8 border border-[#fecdd3] space-y-5 sm:space-y-6">
               <h2 className="text-[15px] sm:text-[16px] font-semibold text-[#181d26] pb-3 border-b border-[#fecdd3]">
                 {groupOrder
@@ -951,10 +1013,10 @@ function CheckoutContent() {
                   : `Đơn hàng (${cart.length} món)`}
               </h2>
 
-              {/* Items List */}
+              {/* Danh sách món ăn theo từng thành viên (đơn nhóm) hoặc theo giỏ hàng cá nhân */}
               {groupOrder ? (
                 <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                  {/* Group Info Banner */}
+                  {/* Khối thông tin tổng quan phòng đặt nhóm */}
                   <div className="p-3 bg-[#fff1f2] border border-[#fecdd3] rounded-xl space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#A30029] uppercase tracking-wider flex items-center gap-1">
@@ -1032,7 +1094,7 @@ function CheckoutContent() {
                 </div>
               )}
 
-              {/* Coupon Section - Dual: 1 Giảm đồ ăn + 1 Freeship */}
+              {/* Khu vực mã ưu đãi - tối đa 2 mã/đơn: 1 mã giảm đồ ăn + 1 mã freeship */}
               <div className="pt-4 border-t border-[#fecdd3] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[13px] font-semibold text-[#181d26] flex items-center gap-1.5">
@@ -1042,7 +1104,7 @@ function CheckoutContent() {
                   <span className="text-[11px] text-[#9297a0]">Tối đa 2 mã / đơn</span>
                 </div>
 
-                {/* Slot 1: Giảm đồ ăn */}
+                {/* Khe 1: Mã giảm giá đồ ăn */}
                 <div>
                   <p className="text-[11px] font-bold text-[#A30029] uppercase tracking-wide mb-1.5 flex items-center gap-1">
                     <Tag className="w-3 h-3" /> Mã giảm đồ ăn
@@ -1096,7 +1158,7 @@ function CheckoutContent() {
                   )}
                 </div>
 
-                {/* Slot 2: Freeship */}
+                {/* Khe 2: Mã miễn/giảm phí giao hàng (Freeship) */}
                 <div>
                   <p className="text-[11px] font-bold text-[#2563eb] uppercase tracking-wide mb-1.5 flex items-center gap-1">
                     <Truck className="w-3 h-3" /> Mã Freeship (giảm phí giao)
@@ -1150,15 +1212,15 @@ function CheckoutContent() {
                   )}
                 </div>
 
-                {/* Error / Success messages */}
+                {/* Thông báo lỗi / thành công khi áp dụng mã giảm giá */}
                 {couponError && <p className="text-[12px] text-[#A30029] font-medium">{couponError}</p>}
                 {couponSuccess && !couponError && <p className="text-[12px] text-[#006400] font-medium">{couponSuccess}</p>}
 
-                {/* Voucher Modal / Dialog */}
+                {/* Hộp thoại danh sách mã ưu đãi và nhập mã thủ công */}
                 {showCouponsList && (
                   <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
                     <div className="bg-white rounded-[12px] border border-[#dddddd] shadow-2xl max-w-md w-full overflow-hidden flex flex-col max-h-[85vh]">
-                      {/* Modal Header */}
+                      {/* Tiêu đề modal chọn voucher theo đúng khe đang mở */}
                       <div className={`p-4 text-white flex items-center justify-between ${couponSlot === 'freeship' ? 'bg-gradient-to-r from-blue-700 to-blue-500' : 'bg-gradient-to-r from-[#181d26] to-[#2c3440]'}`}>
                         <div className="flex items-center gap-2">
                           {couponSlot === 'freeship' ? <Truck className="w-4 h-4 text-blue-200" /> : <Tag className="w-4 h-4 text-[#A30029]" />}
@@ -1171,9 +1233,9 @@ function CheckoutContent() {
                         </button>
                       </div>
 
-                      {/* Modal Body */}
+                      {/* Nội dung modal voucher */}
                       <div className="p-4 overflow-y-auto space-y-4">
-                        {/* Custom Input Bar inside modal */}
+                        {/* Thanh nhập mã thủ công bên trong modal */}
                         <div>
                           <label className="block text-[12px] font-bold text-[#181d26] mb-1.5">
                             Nhập mã {couponSlot === 'freeship' ? 'freeship' : 'giảm giá'} khác:
@@ -1205,7 +1267,7 @@ function CheckoutContent() {
                           {couponSuccess && !couponError && <p className="text-[12px] text-[#006400] font-medium mt-1.5">{couponSuccess}</p>}
                         </div>
 
-                        {/* Available Coupons List (filtered by slot) */}
+                        {/* Danh sách mã giảm giá khả dụng (lọc theo khe đồ ăn hoặc freeship) */}
                         <div className="space-y-2.5 pt-2 border-t border-[#dddddd]">
                           <div className="flex items-center justify-between">
                             <span className="text-[12px] font-bold text-[#181d26]">
@@ -1309,7 +1371,7 @@ function CheckoutContent() {
                         </div>
                       </div>
 
-                      {/* Modal Footer */}
+                      {/* Chân modal đóng hộp thoại chọn mã */}
                       <div className="p-3 bg-[#f8fafc] border-t border-[#dddddd] flex justify-end">
                         <button
                           type="button"
@@ -1326,7 +1388,7 @@ function CheckoutContent() {
 
 
 
-              {/* Receipt Bill Breakdown (Item 12: Món ăn -> Phí ship -> Mã giảm -> Giảm thành viên -> Tổng tiền) */}
+              {/* Bảng kê hóa đơn thanh toán chi tiết: Món ăn -> Phí ship -> Mã giảm -> Ưu đãi thành viên/nhóm -> Ví -> Tổng */}
               <div className="bg-white rounded-[8px] p-4 sm:p-5 border border-[#dddddd] space-y-3 shadow-2xs font-mono text-[13px]">
                 <div className="text-center font-bold text-[14px] text-[#181d26] pb-2 border-b border-dashed border-[#dddddd] font-sans tracking-wide uppercase">
                   Hóa Đơn Thanh Toán
@@ -1465,6 +1527,9 @@ function CheckoutContent() {
   );
 }
 
+/**
+ * Component trang `/checkout` được bọc trong `Suspense` để xử lý an toàn `useSearchParams()`.
+ */
 export default function CheckoutPage() {
   return (
     <Suspense

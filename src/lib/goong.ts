@@ -1,10 +1,16 @@
-// Goong.io Map & Distance Service for NooNee Food
+/**
+ * Dịch vụ bản đồ, gợi ý địa chỉ và tính khoảng cách giao hàng (Goong.io) cho NooNee Food.
+ * Cung cấp autocomplete địa chỉ tại Hà Nội, tra cứu tọa độ, tính phí vận chuyển theo km
+ * và phát hiện chi nhánh gần khách hàng nhất (có fallback khi thiếu API key hoặc mất mạng).
+ */
 
 import { BRANCHES, calculateBranchDistanceKm, getBranchById } from '@/lib/branches';
 
+// Bán kính giao hàng tối đa hỗ trợ (km)
 const MAX_DELIVERY_DISTANCE_KM = 15;
 const DEFAULT_STORE = BRANCHES[0];
 
+/** Một gợi ý địa điểm trả về từ Goong AutoComplete */
 export interface GoongPrediction {
   place_id: string;
   description: string;
@@ -12,6 +18,7 @@ export interface GoongPrediction {
   secondary_text: string;
 }
 
+/** Kết quả tính khoảng cách, thời gian dự kiến và phí giao hàng từ chi nhánh tới khách */
 export interface DistanceCalculationResult {
   storeAddress: string;
   customerAddress: string;
@@ -30,7 +37,7 @@ export interface DistanceCalculationResult {
   distanceToBranches?: { branchId: number; branchName: string; distanceKm: number }[];
 }
 
-// Fallback popular landmarks in Hanoi when API key is missing or offline
+// Danh sách địa điểm phổ biến tại Hà Nội dùng làm fallback khi thiếu GOONG_API_KEY hoặc offline
 const FALLBACK_HANOI_PLACES: { name: string; address: string; lat: number; lng: number }[] = [
   { name: '120 Phố Yên Lãng', address: '120 Yên Lãng, Thịnh Quang, Đống Đa, Hà Nội', lat: 21.011467, lng: 105.816642 },
   { name: 'Đại học Thủy Lợi', address: '175 Tây Sơn, Trung Liệt, Đống Đa, Hà Nội', lat: 21.0076, lng: 105.8236 },
@@ -50,10 +57,10 @@ const FALLBACK_HANOI_PLACES: { name: string; address: string; lat: number; lng: 
 ];
 
 /**
- * Calculate standard delivery shipping fee based on distance in kilometers
- * - Under or equal to 2 km: 15,000 ₫ (base store fee)
- * - From 2 km to 10 km: 15,000 ₫ + 5,000 ₫/km for extra distance
- * - Above 10 km: 55,000 ₫ (first 10km) + 7,000 ₫/km for extra distance
+ * Tính phí giao hàng tiêu chuẩn dựa trên khoảng cách (km), làm tròn đến hàng nghìn:
+ * - Dưới hoặc bằng 2 km: 15.000 ₫ (phí cơ bản)
+ * - Từ trên 2 km đến 10 km: 15.000 ₫ + 5.000 ₫/km phụ trội
+ * - Trên 10 km: 55.000 ₫ (cho 10 km đầu) + 7.000 ₫/km phụ trội
  */
 export function calculateShippingFeeByKm(distanceKm: number): number {
   const d = Math.max(0.1, distanceKm);
@@ -63,14 +70,15 @@ export function calculateShippingFeeByKm(distanceKm: number): number {
 }
 
 /**
- * Get Goong API Key from environment
+ * Lấy Goong API Key từ biến môi trường máy chủ.
  */
 export function getGoongApiKey(): string {
   return (process.env.GOONG_API_KEY || '').trim();
 }
 
 /**
- * Query Goong AutoComplete API
+ * Truy vấn Goong Place AutoComplete API để gợi ý địa chỉ giao hàng.
+ * Tự động chuyển sang danh sách địa điểm Hà Nội cục bộ nếu không có key hoặc API lỗi.
  */
 export async function searchGoongPlaces(input: string): Promise<GoongPrediction[]> {
   const query = (input || '').trim();
@@ -80,7 +88,7 @@ export async function searchGoongPlaces(input: string): Promise<GoongPrediction[
 
   if (apiKey) {
     try {
-      // Focus bias around Hanoi center (Yên Lãng coordinates)
+      // Ưu tiên tìm kiếm quanh trung tâm khu vực quán tại Hà Nội (tọa độ Yên Lãng)
       const url = `https://rsapi.goong.io/Place/AutoComplete?api_key=${apiKey}&input=${encodeURIComponent(
         query
       )}&location=${DEFAULT_STORE.lat},${DEFAULT_STORE.lng}&limit=7`;
@@ -103,7 +111,7 @@ export async function searchGoongPlaces(input: string): Promise<GoongPrediction[
     }
   }
 
-  // Fallback matching from local Hanoi places dictionary
+  // Fallback: khớp từ khóa với từ điển địa điểm Hà Nội cục bộ
   const qLower = query.toLowerCase();
   const matched = FALLBACK_HANOI_PLACES.filter(
     (p) =>
@@ -120,7 +128,7 @@ export async function searchGoongPlaces(input: string): Promise<GoongPrediction[
     }));
   }
 
-  // Generic Hanoi query fallback
+  // Fallback cuối cùng: trả về gợi ý địa chỉ tự nhập gắn hậu tố Hà Nội
   return [
     {
       place_id: `custom_${Date.now()}`,
@@ -132,7 +140,7 @@ export async function searchGoongPlaces(input: string): Promise<GoongPrediction[
 }
 
 /**
- * Query Goong Place Detail API to get coordinates
+ * Truy vấn Goong Place Detail API để lấy tọa độ (lat, lng) từ `place_id`.
  */
 export async function getGoongPlaceDetail(
   placeId: string
@@ -174,7 +182,8 @@ export async function getGoongPlaceDetail(
 }
 
 /**
- * Calculate distance, delivery time, and shipping fee from the active branch to destination
+ * Tính khoảng cách, thời gian giao dự kiến và phí ship từ chi nhánh đang chọn tới điểm nhận hàng.
+ * Đồng thời đo khoảng cách tới tất cả chi nhánh để gợi ý chi nhánh gần nhất cho khách.
  */
 export async function calculateDistanceFromStore(params: {
   placeId?: string | null;
@@ -192,7 +201,7 @@ export async function calculateDistanceFromStore(params: {
   let destLng = params.lng;
   let destAddress = params.address || '';
 
-  // 1. Resolve coordinates if placeId is given
+  // 1. Phân giải tọa độ nếu người dùng chọn gợi ý có sẵn placeId
   if (params.placeId && (!destLat || !destLng)) {
     const detail = await getGoongPlaceDetail(params.placeId);
     if (detail) {
@@ -202,7 +211,7 @@ export async function calculateDistanceFromStore(params: {
     }
   }
 
-  // 2. Resolve coordinates by geocoding address if needed
+  // 2. Geocode chuỗi địa chỉ sang tọa độ nếu chưa có lat/lng
   if ((!destLat || !destLng) && destAddress && apiKey) {
     try {
       const geoUrl = `https://rsapi.goong.io/Geocode?address=${encodeURIComponent(
@@ -219,7 +228,7 @@ export async function calculateDistanceFromStore(params: {
     } catch (e) {}
   }
 
-  // If still not resolved, check fallback places or estimate based on district name
+  // Nếu vẫn chưa có tọa độ, đối chiếu địa điểm fallback hoặc ước lượng theo tên quận nội thành Hà Nội
   if (!destLat || !destLng) {
     const addrLower = (destAddress || '').toLowerCase();
     const matched = FALLBACK_HANOI_PLACES.find(
@@ -250,13 +259,13 @@ export async function calculateDistanceFromStore(params: {
       destLat = 21.006;
       destLng = 105.855;
     } else {
-      // Default to 3.5 km average city trip in Hanoi
+      // Mặc định quãng đường trung bình nội thành Hà Nội (~3.5 km)
       destLat = 21.025;
       destLng = 105.835;
     }
   }
 
-  // Calculate distance to all branches to detect the nearest one
+  // Tính khoảng cách đường chim bay tới tất cả chi nhánh để xác định chi nhánh gần nhất
   const distanceToBranches = BRANCHES.map((b) => ({
     branchId: b.id,
     branchName: b.name,
@@ -266,7 +275,7 @@ export async function calculateDistanceFromStore(params: {
   const nearestBranchId = distanceToBranches[0].branchId;
 
   const buildResult = (distanceKm: number, durationMinutes: number, isSimulated: boolean): DistanceCalculationResult => {
-    const totalMin = durationMinutes + 12; // Prep time + transit time
+    const totalMin = durationMinutes + 12; // Tổng thời gian gồm chuẩn bị món (12 phút) + di chuyển
     return {
       storeAddress,
       customerAddress: destAddress || `${distanceKm} km từ ${selectedBranch.shortName}`,
@@ -286,7 +295,7 @@ export async function calculateDistanceFromStore(params: {
     };
   };
 
-  // 3. Try Goong Distance Matrix API for real bike driving distance from selected branch
+  // 3. Gọi Goong Distance Matrix API để lấy quãng đường di chuyển thực tế bằng xe máy
   if (apiKey && destLat && destLng) {
     try {
       const dmUrl = `https://rsapi.goong.io/DistanceMatrix?origins=${branchCoords.lat},${branchCoords.lng}&destinations=${destLat},${destLng}&vehicle=bike&api_key=${apiKey}`;
@@ -306,7 +315,7 @@ export async function calculateDistanceFromStore(params: {
     }
   }
 
-  // 4. Fallback calculation using coordinates (~20 km/h motorbike speed in Hanoi -> 3 mins/km)
+  // 4. Fallback ước lượng theo tọa độ (tốc độ xe máy nội thành ~20 km/h => ~3 phút/km)
   const distanceKm = calculateBranchDistanceKm(branchCoords.lat, branchCoords.lng, destLat, destLng);
   return buildResult(distanceKm, Math.max(5, Math.round(distanceKm * 3)), true);
 }

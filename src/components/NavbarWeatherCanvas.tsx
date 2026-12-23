@@ -1,11 +1,22 @@
 'use client';
 
+/**
+ * Component hiệu ứng nền Canvas theo chủ đề thời tiết trên thanh Navbar của NooNee Food.
+ * Vẽ các hạt chuyển động (mưa + gợn sóng, sao đêm + sao băng, bông tuyết, nắng ấm + vệt sáng)
+ * tương ứng với chủ đề thời tiết đang kích hoạt.
+ */
+
 import React, { useEffect, useRef } from 'react';
 import { LockedThemeId, WeatherThemeId } from '@/lib/weatherTheme';
 
+/**
+ * Canvas phủ nền thanh điều hướng hiển thị hiệu ứng thời tiết động.
+ * @param theme Mã chủ đề thời tiết hiện tại ('default' sẽ không render canvas).
+ */
 export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  // Khởi tạo ngữ cảnh Canvas 2D, các hạt hiệu ứng và vòng lặp requestAnimationFrame theo theme
   useEffect(() => {
     if (theme === 'default') return;
     const activeTheme: LockedThemeId = theme;
@@ -18,6 +29,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
     let height = 64;
     let rafId = 0;
 
+    // Cập nhật kích thước canvas theo phần tử cha và tỷ lệ điểm ảnh (tối đa 2x để giữ hiệu năng)
     const resize = () => {
       const rect = canvas.parentElement?.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -31,7 +43,8 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
     resize();
     window.addEventListener('resize', resize);
 
-    // Pre-seed particles per theme
+    // Khởi tạo sẵn danh sách hạt hiệu ứng cho từng chủ đề thời tiết
+    // Hạt mưa và mảng gợn sóng khi giọt mưa chạm đáy thanh navbar
     const raindrops = Array.from({ length: 38 }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
@@ -41,6 +54,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
     }));
     const ripples: { x: number; r: number; maxR: number; alpha: number }[] = [];
 
+    // Danh sách ngôi sao nhấp nháy và trạng thái sao băng cho chủ đề ban đêm ('night')
     const stars = Array.from({ length: 30 }, (_, i) => ({
       x: ((i + 0.5) / 30) * width + (Math.random() - 0.5) * 24,
       y: 8 + Math.random() * (height - 16),
@@ -51,6 +65,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
     }));
     let meteor = { x: -120, y: 10, vx: 6.5, vy: 1.4, active: false, cooldown: 40 };
 
+    // Danh sách bông tuyết rơi xoay nhẹ theo hình sin cho chủ đề trời lạnh ('cold')
     const snowflakes = Array.from({ length: 26 }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
@@ -62,6 +77,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
       spin: (Math.random() - 0.5) * 0.02,
     }));
 
+    // Danh sách hạt bụi nắng lơ lửng và vị trí vệt sáng quét ngang cho chủ đề nắng nóng ('hot')
     const sunMotes = Array.from({ length: 20 }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
@@ -74,6 +90,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
 
     let tick = 0;
 
+    // Vẽ một tinh thể tuyết 6 nhánh tại tọa độ (x, y) với bán kính r và góc xoay angle
     const drawSnowCrystal = (x: number, y: number, r: number, angle: number) => {
       ctx.save();
       ctx.translate(x, y);
@@ -94,6 +111,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
       ctx.restore();
     };
 
+    // Vẽ ngôi sao 4 cánh lấp lánh với hiệu ứng phát sáng (vàng hoặc xanh nhạt)
     const drawStarSparkle = (x: number, y: number, r: number, alpha: number, gold: boolean) => {
       ctx.save();
       ctx.translate(x, y);
@@ -114,11 +132,13 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
       ctx.restore();
     };
 
+    // Hàm vẽ từng khung hình hoạt họa theo chủ đề đang kích hoạt
     const render = () => {
       tick += 1;
       ctx.clearRect(0, 0, width, height);
 
       if (activeTheme === 'rain') {
+        // Vẽ các vệt mưa rơi xiên nhẹ và tạo vòng gợn sóng khi chạm cạnh dưới
         ctx.lineCap = 'round';
         for (const d of raindrops) {
           const dx = -d.len * 0.28;
@@ -157,6 +177,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
           }
         }
       } else if (activeTheme === 'night') {
+        // Vẽ các ngôi sao nhấp nháy theo hàm sin và hiệu ứng sao băng bay ngang định kỳ
         for (const s of stars) {
           s.phase += s.speed;
           const alpha = 0.25 + ((Math.sin(s.phase) + 1) / 2) * 0.75;
@@ -202,6 +223,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
           }
         }
       } else if (activeTheme === 'cold') {
+        // Vẽ bông tuyết rơi chậm kèm dao động ngang và tự xoay
         for (const f of snowflakes) {
           f.swayPhase += f.swaySpeed;
           f.angle += f.spin;
@@ -216,7 +238,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
           drawSnowCrystal(f.x, f.y, f.r, f.angle);
         }
       } else if (activeTheme === 'hot') {
-        // Rotating warm sun aura in top-right + sweeping sunbeam + floating golden motes
+        // Vầng sáng mặt trời ấm nhấp nháy ở góc trên bên phải + dải nắng quét ngang + hạt nắng bay lên
         const sunX = width - 72;
         const sunY = 10;
         const pulse = 26 + Math.sin(tick * 0.04) * 5;
@@ -263,6 +285,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
 
     rafId = window.requestAnimationFrame(render);
 
+    // Dọn dẹp vòng lặp animation và lắng nghe sự kiện resize khi unmount hoặc đổi theme
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
@@ -272,6 +295,7 @@ export default function NavbarWeatherCanvas({ theme }: { theme: WeatherThemeId }
   if (theme === 'default') return null;
 
   return (
+    /* Canvas trang trí thuần túy, không chặn thao tác chuột lên các nút của Navbar */
     <canvas
       ref={canvasRef}
       aria-hidden="true"

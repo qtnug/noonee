@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Tệp: AdminGuard.tsx
+ * Mục đích: Bảo vệ toàn bộ các tuyến đường `/admin/*`, kiểm tra trạng thái đăng nhập
+ * và phân quyền truy cập theo vai trò (`admin`, `manager`, `staff`), đồng thời hiển thị
+ * biểu mẫu đăng nhập quản trị khi người dùng chưa xác thực hoặc đang dùng tài khoản khách hàng.
+ * Tính năng: Bảo mật & Phân quyền khu vực Quản trị (Admin RBAC Guard).
+ */
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -14,6 +22,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import HypotrochoidLoader from '@/components/HypotrochoidLoader';
 
+// Danh sách đường dẫn được phép truy cập đối với vai trò Quản lý cơ sở (manager)
 const MANAGER_ALLOWED_PATHS = [
   '/admin',
   '/admin/orders',
@@ -23,8 +32,15 @@ const MANAGER_ALLOWED_PATHS = [
   '/admin/logs',
   '/admin/products',
 ];
+// Danh sách đường dẫn được phép truy cập đối với vai trò Nhân viên (staff)
 const STAFF_ALLOWED_PATHS = ['/admin/orders', '/admin/kitchen', '/admin/pos'];
 
+/**
+ * Component bọc bảo vệ các trang quản trị.
+ * - Kiểm tra người dùng có thuộc nhóm vai trò nội bộ (`admin`, `manager`, `staff`) hay không.
+ * - Chuyển hướng nếu vai trò không có quyền mở đường dẫn hiện tại.
+ * - Hiển thị màn hình đăng nhập cổng quản trị nếu chưa đăng nhập hoặc đang là tài khoản khách hàng.
+ */
 export default function AdminGuard({ children }: { children: React.ReactNode }) {
   const { user, login, logout, isLoading } = useAuth();
   const pathname = usePathname();
@@ -34,9 +50,11 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Xác định người dùng hiện tại có thuộc nhóm tài khoản cổng quản trị hay không
   const isPortalUser =
     Boolean(user) && (user?.role === 'admin' || user?.role === 'manager' || user?.role === 'staff');
 
+  // Kiểm tra đường dẫn hiện tại có hợp lệ với vai trò của người dùng hay không
   const isRouteAllowed = React.useMemo(() => {
     if (!user) return false;
     if (user.role === 'admin') return true;
@@ -45,6 +63,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
     return false;
   }, [user, pathname]);
 
+  // Tự động điều hướng nhân viên/quản lý về trang mặc định hợp lệ nếu truy cập route vượt quyền
   useEffect(() => {
     if (isLoading || !user || !isPortalUser) return;
     if (!isRouteAllowed) {
@@ -56,7 +75,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
     }
   }, [isLoading, user, isPortalUser, isRouteAllowed, router]);
 
-  // 1. Loading state
+  // 1. Trạng thái đang tải thông tin xác thực ban đầu
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-4">
@@ -68,7 +87,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
     );
   }
 
-  // 2. User is logged in with portal role -> Render Admin UI (or redirect if route restricted)
+  // 2. Đã đăng nhập với vai trò quản trị -> Hiển thị giao diện Admin (hoặc loader trong lúc chuyển hướng nếu vượt quyền)
   if (user && isPortalUser) {
     if (!isRouteAllowed) {
       return (
@@ -83,11 +102,12 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
     return <>{children}</>;
   }
 
-  // 3. User is NOT logged in or is customer -> Show Admin Login Form
+  // 3. Chưa đăng nhập hoặc đang dùng tài khoản khách hàng -> Xử lý và hiển thị Form đăng nhập Admin
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
+    // Kiểm tra đầu vào cơ bản trước khi gọi API đăng nhập
     if (!username.trim() || !password) {
       setErrorMsg('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu');
       return;
@@ -109,11 +129,13 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
         throw new Error(data.message || 'Đăng nhập không thành công');
       }
 
+      // Chặn tài khoản khách hàng đăng nhập vào cổng quản trị
       const role = data.user?.role;
       if (role !== 'admin' && role !== 'manager' && role !== 'staff') {
         throw new Error('Tài khoản khách hàng không có quyền truy cập trang quản trị');
       }
 
+      // Lưu phiên đăng nhập và điều hướng tới màn hình khởi đầu theo vai trò
       login(data.user);
       if (role === 'staff') {
         router.replace('/admin/orders');
@@ -129,6 +151,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
 
   return (
     <div className="min-h-screen bg-[#f8fafc] flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      {/* Tiêu đề và biểu tượng Cổng Quản Trị */}
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <div className="w-14 h-14 rounded-[12px] bg-[#A30029] text-white flex items-center justify-center mx-auto shadow-md">
           <ShieldCheck className="w-8 h-8" />
@@ -141,9 +164,10 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
         </p>
       </div>
 
+      {/* Khung biểu mẫu đăng nhập quản trị */}
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
         <div className="bg-white py-8 px-6 sm:px-8 shadow-sm rounded-[12px] border border-[#dddddd] space-y-6">
-          {/* Notification if current user is customer */}
+          {/* Thông báo nếu người dùng hiện tại đang đăng nhập bằng tài khoản khách hàng */}
           {user && user.role !== 'admin' && (
             <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-[8px] text-[13px] text-amber-800 space-y-2">
               <div className="flex items-start gap-2">
@@ -162,6 +186,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
             </div>
           )}
 
+          {/* Thông báo lỗi đăng nhập hoặc thiếu quyền */}
           {errorMsg && (
             <div className="p-3.5 bg-[#fff1f2] border border-[#fecdd3] text-[#A30029] rounded-[8px] text-[13px] flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -169,6 +194,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
             </div>
           )}
 
+          {/* Form nhập tên đăng nhập và mật khẩu quản trị */}
           <form onSubmit={handleAdminLogin} className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-[13px] font-medium text-[#181d26] block">
@@ -227,6 +253,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
             </button>
           </form>
 
+          {/* Liên kết quay lại trang bán hàng */}
           <div className="pt-4 border-t border-[#dddddd] text-center">
             <Link
               href="/"

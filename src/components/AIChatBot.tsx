@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Tệp: AIChatBot.tsx
+ * Mục đích: Trợ lý AI tư vấn thực đơn NooNee nổi ở góc màn hình (có thể kéo thả vị trí).
+ * Hỗ trợ hội thoại theo ngữ cảnh từng cơ sở (lưu trong sessionStorage), gọi `/api/ai-chat`,
+ * gợi ý món nhanh không tốn lượt API từ dữ liệu SQL Server của cơ sở hiện tại và thêm món trực tiếp vào giỏ hàng.
+ * Tính năng: Trợ lý tư vấn món ăn AI cho khách hàng (Client Chatbot Widget).
+ */
+
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -23,6 +31,9 @@ import { useBranch } from '@/context/BranchContext';
 import { isProductAvailableAtBranch } from '@/lib/cartUtils';
 import ProductOptionsModal from '@/components/ProductOptionsModal';
 
+/**
+ * Cấu trúc một tin nhắn trong lịch sử trò chuyện với trợ lý NooNee.
+ */
 interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -31,6 +42,9 @@ interface Message {
   timestamp: string;
 }
 
+/**
+ * Cấu hình một nút gợi ý nhanh theo nhóm món ăn (chọn ngẫu nhiên từ menu cơ sở, không gọi API AI).
+ */
 interface QuickCategory {
   id: string;
   label: string;
@@ -38,7 +52,7 @@ interface QuickCategory {
   intro: (name: string, price: string, desc: string, branchShortName: string) => string;
 }
 
-// Quick suggestions config: Instant random recommendation synced to SQL Server & active branch
+// Cấu hình các nút gợi ý nhanh: Chọn ngẫu nhiên tức thì từ thực đơn SQL Server đồng bộ theo cơ sở đang chọn
 const QUICK_CATEGORIES: QuickCategory[] = [
   {
     id: 'branch_signature',
@@ -71,7 +85,7 @@ const QUICK_CATEGORIES: QuickCategory[] = [
   {
     id: 'tea_juice',
     label: '🥤 Trà sữa & Nước ép',
-    // Selects tea, milk tea, juice, smoothie, and newly added signature drinks; excludes coffee, sodas, water, desserts
+    // Chỉ chọn trà, trà sữa, nước ép, sinh tố và đồ uống đặc trưng; loại trừ cà phê, nước ngọt đóng chai, nước lọc và chè/tráng miệng
     filter: (p) => {
       if (p.categoryId !== 3 || !p.isAvailable) return false;
       const s = (p.slug || '').toLowerCase();
@@ -122,7 +136,7 @@ const QUICK_CATEGORIES: QuickCategory[] = [
 ];
 
 /**
- * Lightweight formatting for bold, bullets and quotes
+ * Component định dạng nhẹ văn bản Markdown trong tin nhắn (in đậm, danh sách đầu dòng và trích dẫn).
  */
 function MarkdownText({ content }: { content: string }) {
   const lines = content.split('\n');
@@ -136,7 +150,7 @@ function MarkdownText({ content }: { content: string }) {
           return <div key={idx} className="h-1" />;
         }
 
-        // Blockquote
+        // Khối trích dẫn (Blockquote)
         if (trimmed.startsWith('>')) {
           const quoteText = trimmed.replace(/^>\s*/, '');
           return (
@@ -149,7 +163,7 @@ function MarkdownText({ content }: { content: string }) {
           );
         }
 
-        // Bullet point
+        // Gạch đầu dòng (Bullet point)
         if (trimmed.startsWith('•') || trimmed.startsWith('-') || trimmed.startsWith('*')) {
           const bulletText = trimmed.replace(/^[•\-\*]\s*/, '');
           return (
@@ -166,6 +180,9 @@ function MarkdownText({ content }: { content: string }) {
   );
 }
 
+/**
+ * Xử lý định dạng nội tuyến cho các đoạn `**in đậm**` và `` `mã code` `` trong một dòng văn bản.
+ */
 function renderFormattedInline(text: string) {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
 
@@ -191,11 +208,16 @@ function renderFormattedInline(text: string) {
   });
 }
 
+/**
+ * Component Chatbot AI tư vấn món ăn cho khách hàng NooNee Food.
+ * Tự động ẩn trên các trang `/admin` và `/dine-in`.
+ */
 export default function AIChatBot() {
   const pathname = usePathname();
   const { addToCart } = useCart();
   const { currentBranch, isBranchReady } = useBranch();
   const activeBranchId = currentBranch.id;
+  // Lưu lịch sử chat tách riêng theo từng cơ sở trong sessionStorage
   const chatStorageKey = `noonee_ai_messages_branch_${activeBranchId}`;
 
   const [isOpen, setIsOpen] = useState(false);
@@ -209,16 +231,19 @@ export default function AIChatBot() {
   const activeBranchIdRef = useRef(activeBranchId);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Cập nhật ref cơ sở hiện tại để kiểm tra chống ghi đè khi người dùng đổi cơ sở giữa chừng
   useEffect(() => {
     activeBranchIdRef.current = activeBranchId;
   }, [activeBranchId]);
 
+  // Dọn dẹp timer hiển thị thông báo toast khi component bị hủy
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
+  // Hiển thị thông báo nhanh ở đầu cửa sổ chat và tự ẩn sau vài giây
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ message, type });
@@ -227,7 +252,7 @@ export default function AIChatBot() {
     }, type === 'error' ? 3200 : 2500);
   };
 
-  // Dragging state
+  // Trạng thái và ref phục vụ kéo thả vị trí nút Chatbot trên màn hình
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const buttonContainerRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
@@ -242,7 +267,7 @@ export default function AIChatBot() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Drag handlers for mouse & touch
+  // Xử lý kéo thả nút chatbot cho cả chuột và cảm ứng (Pointer Events)
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
     isDraggingRef.current = true;
@@ -266,11 +291,13 @@ export default function AIChatBot() {
     } catch { }
   };
 
+  // Cập nhật tọa độ nút theo chuyển động con trỏ, giới hạn trong vùng hiển thị trình duyệt
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!isDraggingRef.current) return;
     const dx = e.clientX - dragStartRef.current.startX;
     const dy = e.clientY - dragStartRef.current.startY;
 
+    // Phân biệt giữa thao tác kéo (> 4px) và bấm mở cửa sổ chat
     if (Math.hypot(dx, dy) > 4) {
       hasMovedRef.current = true;
     }
@@ -290,6 +317,7 @@ export default function AIChatBot() {
     }
   };
 
+  // Kết thúc thao tác kéo hoặc đóng/mở popup nếu người dùng chỉ bấm nhẹ
   const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
@@ -302,7 +330,7 @@ export default function AIChatBot() {
     }
   };
 
-  // Popup position relative to button if dragged
+  // Tính toán vị trí hiển thị cửa sổ popup tương đối theo vị trí nút sau khi người dùng kéo thả
   const popupStyle = useMemo(() => {
     if (!position) return undefined;
     const winW = typeof window !== 'undefined' ? window.innerWidth : 400;
@@ -330,10 +358,12 @@ export default function AIChatBot() {
     };
   }, [position]);
 
+  // Cuộn khung chat xuống tin nhắn mới nhất
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  // Tự động cuộn xuống cuối và focus ô nhập tin nhắn mỗi khi mở hộp thoại hoặc có tin nhắn mới
   useEffect(() => {
     if (isOpen) {
       scrollToBottom();
@@ -344,6 +374,7 @@ export default function AIChatBot() {
     }
   }, [isOpen, messages]);
 
+  // Tạo lời chào mở đầu gắn với tên cơ sở đang được chọn
   const createWelcomeMessage = (branchId: number, branchShortName: string): Message => ({
     id: `welcome_b${branchId}_${Date.now()}`,
     role: 'assistant',
@@ -351,7 +382,7 @@ export default function AIChatBot() {
     timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
   });
 
-  // Load live SQL Server menu products synced to the currently selected branch
+  // Tải thực đơn trực tiếp từ SQL Server đồng bộ theo cơ sở đang chọn
   useEffect(() => {
     if (!isBranchReady) return;
     const controller = new AbortController();
@@ -376,7 +407,7 @@ export default function AIChatBot() {
     return () => controller.abort();
   }, [activeBranchId, isBranchReady]);
 
-  // Load branch-scoped chat history from sessionStorage whenever branch changes
+  // Nạp lịch sử hội thoại theo cơ sở từ sessionStorage và lọc bỏ món không còn bán tại cơ sở đó
   useEffect(() => {
     if (!isBranchReady) return;
     setIsLoading(false);
@@ -398,11 +429,12 @@ export default function AIChatBot() {
         }
       }
     } catch {
-      // Ignore sessionStorage error
+      // Bỏ qua lỗi đọc sessionStorage (ví dụ chế độ ẩn danh bị chặn lưu trữ)
     }
     setMessages([createWelcomeMessage(activeBranchId, currentBranch.shortName)]);
   }, [activeBranchId, chatStorageKey, currentBranch.shortName, isBranchReady]);
 
+  // Cập nhật danh sách tin nhắn lên state và đồng bộ vào sessionStorage
   const updateMessages = (newMessages: Message[], targetStorageKey = chatStorageKey) => {
     if (targetStorageKey === chatStorageKey) {
       setMessages(newMessages);
@@ -410,17 +442,19 @@ export default function AIChatBot() {
     try {
       sessionStorage.setItem(targetStorageKey, JSON.stringify(newMessages));
     } catch {
-      // Ignore
+      // Bỏ qua lỗi ghi sessionStorage nếu dung lượng đầy hoặc bị chặn
     }
   };
 
+  // Xóa lịch sử hội thoại hiện tại và đặt lại lời chào mặc định của cơ sở
   const handleResetChat = () => {
     const defaultWelcome = createWelcomeMessage(activeBranchId, currentBranch.shortName);
     updateMessages([defaultWelcome]);
   };
 
   /**
-   * Handle user typing custom question: calls backend API synced with SQL Server & active branch
+   * Xử lý khi người dùng nhập câu hỏi tùy chỉnh:
+   * Gửi lịch sử hội thoại và `branchId` lên API `/api/ai-chat` để tư vấn món theo thực đơn SQL Server.
    */
   const handleSendMessage = async () => {
     const query = inputMessage.trim();
@@ -442,12 +476,13 @@ export default function AIChatBot() {
     updateMessages(nextHistory, reqStorageKey);
     setIsLoading(true);
 
+    // Lưu phản hồi vào đúng sessionStorage của cơ sở lúc gửi request và chỉ cập nhật UI nếu cơ sở chưa đổi
     const commitReply = (botMessage: Message) => {
       const finalHistory = [...nextHistory, botMessage];
       try {
         sessionStorage.setItem(reqStorageKey, JSON.stringify(finalHistory));
       } catch {
-        // Ignore
+        // Bỏ qua lỗi ghi sessionStorage
       }
       if (activeBranchIdRef.current === reqBranchId) {
         setMessages(finalHistory);
@@ -468,6 +503,7 @@ export default function AIChatBot() {
       const timestamp = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
       if (data.success) {
+        // Lọc an toàn chỉ giữ các món gợi ý đang phục vụ tại cơ sở gửi yêu cầu
         const validRecommended: Product[] = Array.isArray(data.recommendedProducts)
           ? data.recommendedProducts.filter(
               (p: Product) => p?.isAvailable !== false && isProductAvailableAtBranch(p, reqBranchId)
@@ -504,8 +540,8 @@ export default function AIChatBot() {
   };
 
   /**
-   * Handle quick category pills: DOES NOT CALL API!
-   * Picks a random available dish from SQL Server matching that category at the active branch.
+   * Xử lý bấm nút gợi ý danh mục nhanh: KHÔNG GỌI API AI!
+   * Chọn ngẫu nhiên một món đang phục vụ từ dữ liệu SQL Server khớp với danh mục và cơ sở hiện tại.
    */
   const handleQuickCategoryClick = (category: QuickCategory) => {
     if (isLoading) return;
@@ -520,6 +556,7 @@ export default function AIChatBot() {
       const randomIndex = Math.floor(Math.random() * candidates.length);
       picked = candidates[randomIndex];
     } else if (branchAvailableMenu.length > 0) {
+      // Fallback sang món ngẫu nhiên khác của cơ sở nếu nhóm lọc chưa có món phù hợp
       picked = branchAvailableMenu[Math.floor(Math.random() * branchAvailableMenu.length)];
     }
 
@@ -554,6 +591,7 @@ export default function AIChatBot() {
     updateMessages([...messages, userMessage, botMessage]);
   };
 
+  // Xử lý thêm món từ thẻ gợi ý vào giỏ hàng (mở modal chọn topping nếu món có topping đi kèm)
   const handleProductCardAddToCart = (product: Product) => {
     if (!product.isAvailable || !isProductAvailableAtBranch(product, activeBranchId)) {
       showToast(
@@ -572,14 +610,14 @@ export default function AIChatBot() {
     showToast(`Đã thêm "${product.name}" vào giỏ hàng (${currentBranch.shortName})!`, 'success');
   };
 
-  // Hide AI button and chat on admin and standalone QR dine-in pages
+  // Ẩn nút AI và cửa sổ chat trên các trang quản trị (/admin) và đặt món tại bàn QR (/dine-in)
   if (pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in')) {
     return null;
   }
 
   return (
     <>
-      {/* ================= PINNED/DRAGGABLE CORNER BUTTON ================= */}
+      {/* ================= NÚT TRÒ CHUYỆN NỔI CÓ THỂ KÉO THẢ Ở GÓC MÀN HÌNH ================= */}
       <div
         ref={buttonContainerRef}
         style={
@@ -595,7 +633,7 @@ export default function AIChatBot() {
         className={`${position ? '' : 'fixed bottom-20 md:bottom-6 right-4 md:right-6'
           } z-40 flex items-center select-none touch-none`}
       >
-        {/* Greeting Tooltip (hidden if dragged away from default or opened) */}
+        {/* Bong bóng gợi ý chào hỏi (tự ẩn khi đã mở chat hoặc kéo nút ra khỏi vị trí mặc định) */}
         {!isOpen && showTooltip && !position && (
           <div className="hidden sm:flex items-center gap-2 mr-3 bg-white text-[#1f2937] text-xs font-medium px-3.5 py-2 rounded-full shadow-lg border border-[#fecdd3] animate-bounce duration-1000">
             <Sparkles className="w-3.5 h-3.5 text-[#A30029] shrink-0" />
@@ -614,7 +652,7 @@ export default function AIChatBot() {
           </div>
         )}
 
-        {/* Draggable Floating Button */}
+        {/* Nút bấm nổi hỗ trợ kéo thả vị trí */}
         <button
           type="button"
           onPointerDown={handlePointerDown}
@@ -647,7 +685,7 @@ export default function AIChatBot() {
         </button>
       </div>
 
-      {/* ================= CHATBOT POPUP WINDOW ================= */}
+      {/* ================= CỬA SỔ POPUP HỘI THOẠI CHATBOT ================= */}
       {isOpen && (
         <div
           style={popupStyle}
@@ -658,7 +696,7 @@ export default function AIChatBot() {
           role="dialog"
           aria-label="NooNee"
         >
-          {/* Header - 100% hidden model / API source */}
+          {/* Phần đầu cửa sổ chat - Ẩn hoàn toàn thông tin nguồn model / API */}
           <div className="bg-gradient-to-r from-[#A30029] via-[#e52844] to-[#f43f5e] text-white px-4 py-3 flex items-center justify-between shrink-0 shadow-xs">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-full bg-white/15 backdrop-blur-xs flex items-center justify-center border border-white/20 relative shrink-0">
@@ -696,7 +734,7 @@ export default function AIChatBot() {
             </div>
           </div>
 
-          {/* Toast Notification */}
+          {/* Thông báo Toast khi thêm món vào giỏ hoặc có lỗi */}
           {toast && (
             <div
               className={`${
@@ -712,7 +750,7 @@ export default function AIChatBot() {
             </div>
           )}
 
-          {/* Messages Container */}
+          {/* Khung hiển thị lịch sử tin nhắn */}
           <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 bg-[#fdfcfb]">
             {messages.map((msg) => (
               <div
@@ -737,7 +775,7 @@ export default function AIChatBot() {
                   >
                     <MarkdownText content={msg.content} />
 
-                    {/* Recommended Dishes Cards List */}
+                    {/* Danh sách thẻ món ăn được NooNee gợi ý kèm nút thêm vào giỏ */}
                     {msg.recommendedProducts && msg.recommendedProducts.length > 0 && (
                       <div className="mt-2.5 pt-2 border-t border-gray-100 space-y-2 w-full">
                         <div className="grid grid-cols-1 gap-2">
@@ -818,7 +856,7 @@ export default function AIChatBot() {
               </div>
             ))}
 
-            {/* Typing Indicator */}
+            {/* Hiệu ứng đang gõ khi chờ phản hồi từ API */}
             {isLoading && (
               <div className="flex gap-2.5 justify-start items-center">
                 <div className="w-7 h-7 rounded-full bg-[#fdf2f2] border border-[#fecdd3] flex items-center justify-center text-[#A30029] shrink-0">
@@ -836,7 +874,7 @@ export default function AIChatBot() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Quick Categories Bar (DOES NOT CALL API - Picks random matching dish directly) */}
+          {/* Thanh gợi ý danh mục nhanh (Không gọi API - chọn ngẫu nhiên trực tiếp từ thực đơn cơ sở) */}
           <div className="px-3 py-2 bg-gray-50/90 border-t border-gray-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
             {QUICK_CATEGORIES.map((cat) => (
               <button
@@ -851,7 +889,7 @@ export default function AIChatBot() {
             ))}
           </div>
 
-          {/* Chat Input Bar */}
+          {/* Thanh nhập nội dung trò chuyện và nút gửi tin nhắn */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -880,7 +918,7 @@ export default function AIChatBot() {
         </div>
       )}
 
-      {/* Options Modal for dishes with toppings */}
+      {/* Modal chọn topping cho các món gợi ý có tùy chọn đi kèm */}
       {modalProduct && (
         <ProductOptionsModal
           product={modalProduct}

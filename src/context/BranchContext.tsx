@@ -1,9 +1,16 @@
 'use client';
 
+/**
+ * Context quản lý chi nhánh (cơ sở) mà khách hàng đang chọn đặt món tại NooNee Food.
+ * Hỗ trợ chọn cơ sở thủ công, lưu lựa chọn vào localStorage và tự động định vị GPS
+ * để gợi ý cơ sở gần vị trí thực khách nhất.
+ */
+
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Branch } from '@/types';
 import { BRANCHES, getBranchById, findNearestBranch } from '@/lib/branches';
 
+/** Kiểu dữ liệu và hàm thao tác chi nhánh được cung cấp bởi BranchContext. */
 interface BranchContextType {
   currentBranch: Branch;
   allBranches: Branch[];
@@ -17,6 +24,10 @@ interface BranchContextType {
 
 const BranchContext = createContext<BranchContextType | undefined>(undefined);
 
+/**
+ * Provider quản lý chi nhánh hiện tại của khách hàng, tích hợp định vị địa lý (Geolocation)
+ * và đồng bộ lựa chọn với localStorage.
+ */
 export function BranchProvider({ children }: { children: React.ReactNode }) {
   const [currentBranch, setCurrentBranch] = useState<Branch>(BRANCHES[0]);
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -24,7 +35,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
   const [isLocating, setIsLocating] = useState(false);
   const [isBranchReady, setIsBranchReady] = useState(false);
 
-  // Manual branch selection
+  // Chọn chi nhánh thủ công và đánh dấu ưu tiên lựa chọn tay so với tự động định vị
   const selectBranch = useCallback((branchId: number | string) => {
     const branch = getBranchById(branchId);
     setCurrentBranch(branch);
@@ -35,7 +46,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {}
   }, []);
 
-  // Detect and select nearest branch using GPS coordinates
+  // Định vị tọa độ GPS hiện tại và tự động chọn cơ sở gần nhất
   const detectAndSelectNearest = useCallback(async (): Promise<Branch> => {
     setIsLocating(true);
     return new Promise<Branch>((resolve) => {
@@ -69,7 +80,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
     });
   }, [currentBranch]);
 
-  // Initial load: check saved branch or quietly auto-detect nearest
+  // Khi tải lần đầu: khôi phục cơ sở đã lưu hoặc âm thầm tự động dò cơ sở gần nhất nếu chưa chọn tay
   useEffect(() => {
     try {
       const savedBranchId = localStorage.getItem('noonee_selected_branch_id');
@@ -79,7 +90,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
         setCurrentBranch(getBranchById(savedBranchId));
       }
 
-      // If user hasn't made an explicit manual choice, attempt smart auto-detection
+      // Nếu khách chưa chủ động chọn chi nhánh bằng tay, thử tự động định vị để chọn cơ sở gần nhất
       if (!isManual && typeof window !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
           (pos) => {
@@ -93,7 +104,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
             } catch (e) {}
           },
           () => {
-            // Geolocation denied/ignored: stay on default branch without interrupting user
+            // Từ chối hoặc không hỗ trợ định vị: giữ nguyên cơ sở mặc định, không làm phiền người dùng
           },
           { timeout: 5000, maximumAge: 300000 }
         );
@@ -120,6 +131,9 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * Hook truy cập thông tin cơ sở hiện tại và hàm đổi/định vị cơ sở; bắt buộc dùng bên trong BranchProvider.
+ */
 export function useBranch() {
   const context = useContext(BranchContext);
   if (!context) {

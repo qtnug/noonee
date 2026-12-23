@@ -1,3 +1,8 @@
+/**
+ * Dịch vụ tải thực đơn và ngữ cảnh khuyến mãi cho tính năng AI Chatbot và menu NooNee Food.
+ * Ưu tiên đọc dữ liệu trực tiếp từ SQL Server (đồng bộ với Admin), tự động fallback sang
+ * tệp Food.csv cục bộ nếu cơ sở dữ liệu tạm thời không truy cập được.
+ */
 import fs from 'fs';
 import path from 'path';
 import type { Branch, Coupon, Product, ProductTopping } from '@/types';
@@ -11,7 +16,7 @@ import {
   getOtherBranchExclusiveProducts,
 } from '@/lib/aiMenuUtils';
 
-// Category mapping fallback based on Food.csv data
+// Bảng ánh xạ mã danh mục dự phòng khớp với dữ liệu trong Food.csv
 const CATEGORY_MAP: Record<number, string> = {
   1: 'Cơm',
   2: 'Đồ ăn vặt & Món nhẹ',
@@ -20,13 +25,16 @@ const CATEGORY_MAP: Record<number, string> = {
   5: 'Phở',
 };
 
-// In-memory fallback cache for parsed CSV items (used ONLY if SQL Server is unreachable)
+// Bộ nhớ đệm cho danh sách món đọc từ CSV (CHỈ dùng khi không kết nối được SQL Server)
 let cachedCsvProducts: Product[] | null = null;
 
-// Short-lived cache for active coupons so AI Chat doesn't hit SQL Server on every single message
+// Bộ nhớ đệm ngắn hạn cho mã giảm giá đang hoạt động để AI Chat không phải truy vấn SQL Server ở mọi tin nhắn
 let cachedCoupons: { data: Coupon[]; timestamp: number } | null = null;
 const COUPON_CACHE_TTL_MS = 60000;
 
+/**
+ * Phân tích cú pháp nội dung chuỗi CSV thành mảng 2 chiều (hỗ trợ BOM và dấu ngoặc kép thoát).
+ */
 function parseCSV(text: string): string[][] {
   const cleanText = text.replace(/^\uFEFF/, '').trim();
   const rows: string[][] = [];
@@ -71,6 +79,9 @@ function parseCSV(text: string): string[][] {
   return rows;
 }
 
+/**
+ * Dò tìm đường dẫn tệp Food.csv dự phòng qua các thư mục khả dụng trong môi trường Next.js.
+ */
 function findFoodCsvPath(): string | null {
   const candidates = [
     path.join(process.cwd(), 'Food.csv'),
@@ -87,13 +98,16 @@ function findFoodCsvPath(): string | null {
         return p;
       }
     } catch {
-      // Continue searching
+      // Tiếp tục thử các đường dẫn ứng viên tiếp theo
     }
   }
 
   return null;
 }
 
+/**
+ * Đọc và chuyển đổi dữ liệu món ăn từ Food.csv sang danh sách `Product` khi SQL Server gián đoạn.
+ */
 function loadFoodCsvFallback(): Product[] {
   if (cachedCsvProducts && cachedCsvProducts.length > 0) {
     return cachedCsvProducts;
@@ -183,8 +197,8 @@ function loadFoodCsvFallback(): Product[] {
 }
 
 /**
- * Load all products from SQL Server (primary, synced with Admin & real soldCount/ratings/branches),
- * falling back to Food.csv only if SQL Server returns no data.
+ * Tải toàn bộ sản phẩm từ SQL Server (nguồn chính, đồng bộ với Admin cùng số lượng bán/đánh giá/chi nhánh),
+ * chỉ fallback về Food.csv khi SQL Server lỗi hoặc không trả về dữ liệu.
  */
 async function loadAllMenuProductsWithSource(): Promise<{
   products: Product[];
@@ -202,6 +216,9 @@ async function loadAllMenuProductsWithSource(): Promise<{
   return { products: loadFoodCsvFallback(), source: 'csv' };
 }
 
+/**
+ * Lấy danh sách coupon còn hiệu lực có cache TTL 60 giây; trả về cache cũ nếu DB tạm lỗi.
+ */
 async function getActiveCouponsSafe(): Promise<Coupon[]> {
   const now = Date.now();
   if (cachedCoupons && now - cachedCoupons.timestamp < COUPON_CACHE_TTL_MS) {
@@ -219,7 +236,7 @@ async function getActiveCouponsSafe(): Promise<Coupon[]> {
 }
 
 /**
- * Load menu items from SQL Server (with optional branchId & availableOnly filters)
+ * Tải danh sách món ăn từ SQL Server (hỗ trợ lọc theo `branchId` và trạng thái còn hàng `availableOnly`).
  */
 export async function getFoodMenuItems(options?: {
   branchId?: number | 'all' | null;
@@ -229,6 +246,7 @@ export async function getFoodMenuItems(options?: {
   return filterMenuProducts(products, options);
 }
 
+/** Gói dữ liệu thực đơn đầy đủ theo chi nhánh cung cấp cho AI Chatbot */
 export interface ChatbotMenuBundle {
   branch: Branch;
   branchId: number;
@@ -240,7 +258,7 @@ export interface ChatbotMenuBundle {
 }
 
 /**
- * Load complete branch-synced SQL Server bundle for AI Chatbot in one step
+ * Tải trọn bộ dữ liệu thực đơn & ưu đãi đồng bộ theo chi nhánh từ SQL Server cho AI Chatbot trong một lần gọi.
  */
 export async function getChatbotMenuBundle(branchId?: number | null): Promise<ChatbotMenuBundle> {
   const safeBranchId = normalizeBranchId(branchId);

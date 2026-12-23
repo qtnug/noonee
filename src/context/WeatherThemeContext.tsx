@@ -1,5 +1,13 @@
 'use client';
 
+/**
+ * Context quản lý giao diện thích ứng theo thời tiết và thời gian thực cho NooNee Food.
+ * Chức năng chính:
+ * - Tự động lấy dữ liệu thời tiết hiện tại từ Open-Meteo theo tọa độ người dùng hoặc cơ sở đang chọn.
+ * - Suy luận chủ đề giao diện (`theme`) dựa trên thời tiết/khung giờ, hoặc khóa cứng theo đường dẫn xem trước (ví dụ `/rainy`, `/sunny`).
+ * - Gắn thuộc tính `data-weather-theme` lên `document.documentElement` và container gốc để kích hoạt CSS theo chủ đề.
+ */
+
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useBranch } from '@/context/BranchContext';
@@ -11,8 +19,10 @@ import {
   WeatherThemeId,
 } from '@/lib/weatherTheme';
 
+/** Khóa sessionStorage lưu giao diện đang bị khóa khi người dùng truy cập route xem trước chủ đề */
 const LOCKED_THEME_STORAGE_KEY = 'noonee_locked_theme';
 
+/** Kiểu dữ liệu ngữ cảnh thời tiết và giao diện cung cấp cho component con */
 interface WeatherThemeContextType {
   theme: WeatherThemeId;
   weather: WeatherSnapshot | null;
@@ -25,10 +35,12 @@ const WeatherThemeContext = createContext<WeatherThemeContextType>({
   isLocked: false,
 });
 
+/** Provider tính toán, đồng bộ và phát tán trạng thái giao diện theo thời tiết */
 export function WeatherThemeProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { currentBranch, userCoords, isBranchReady } = useBranch();
 
+  // Trang quản trị (/admin) và đặt món tại bàn (/dine-in) luôn dùng giao diện mặc định
   const isStandaloneRoute = pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in');
   const routeLockedTheme = useMemo(() => getLockedThemeFromPath(pathname), [pathname]);
 
@@ -36,7 +48,7 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [autoTheme, setAutoTheme] = useState<WeatherThemeId>('default');
 
-  // Persist locked theme across site navigation (/menu, /cart, /orders, etc.); reset when user returns to "/"
+  // Lưu giao diện đã khóa xuyên suốt quá trình điều hướng (/menu, /cart, /orders...); đặt lại khi người dùng quay về trang chủ "/"
   useEffect(() => {
     if (isStandaloneRoute) return;
     if (routeLockedTheme) {
@@ -63,10 +75,11 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
   const lockedTheme: LockedThemeId | null =
     routeLockedTheme ?? (pathname === '/' ? null : sessionLockedTheme);
 
+  // Ưu tiên tọa độ GPS của người dùng, nếu chưa có thì lấy tọa độ của cơ sở đang chọn
   const lat = userCoords?.lat ?? currentBranch.lat;
   const lng = userCoords?.lng ?? currentBranch.lng;
 
-  // Fetch live Open-Meteo weather only when not locked and not on admin/dine-in
+  // Chỉ gọi API thời tiết Open-Meteo trực tiếp khi giao diện chưa bị khóa và không ở trang admin/dine-in
   useEffect(() => {
     if (isStandaloneRoute || lockedTheme || !isBranchReady) return;
 
@@ -99,7 +112,7 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
         setWeather(snapshot);
         setAutoTheme(resolveWeatherTheme(snapshot, new Date()));
       } catch {
-        // Keep time-based fallback silently if Open-Meteo is unreachable
+        // Âm thầm giữ giao diện dự phòng theo khung giờ nếu không thể kết nối Open-Meteo
       } finally {
         window.clearTimeout(timeoutId);
       }
@@ -112,11 +125,13 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStandaloneRoute, lockedTheme, isBranchReady, lat, lng]);
 
+  // Xác định theme cuối cùng và cờ khóa chủ đề
   const theme: WeatherThemeId = isStandaloneRoute
     ? 'default'
     : lockedTheme ?? autoTheme;
   const isLocked = !isStandaloneRoute && lockedTheme !== null;
 
+  // Đồng bộ thuộc tính data-weather-theme lên thẻ <html> để CSS toàn trang phản ứng theo theme
   useEffect(() => {
     document.documentElement.dataset.weatherTheme = theme;
     return () => {
@@ -135,6 +150,7 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
 
   return (
     <WeatherThemeContext.Provider value={contextValue}>
+      {/* Vùng bao gốc mang thuộc tính data-weather-theme cho hiệu ứng thời tiết */}
       <div
         data-weather-theme={theme}
         className="weather-theme-root flex flex-col min-h-screen relative"
@@ -145,6 +161,7 @@ export function WeatherThemeProvider({ children }: { children: React.ReactNode }
   );
 }
 
+/** Hook truy cập thông tin giao diện thời tiết hiện tại */
 export function useWeatherTheme() {
   return useContext(WeatherThemeContext);
 }

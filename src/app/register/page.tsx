@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang đăng ký tài khoản (RegisterPage).
+ * Thuộc tính năng: Xác thực & Điều hướng người dùng của NooNee Food.
+ * Đóng vai trò trang chuyển hướng: nếu đã đăng nhập thì đưa về trang phù hợp theo vai trò,
+ * nếu chưa đăng nhập thì chuyển sang `/login?mode=register` kèm đường dẫn redirect an toàn.
+ */
+
 import { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
@@ -8,14 +15,19 @@ import {
   CiRedo as Loader2,
 } from 'react-icons/ci';
 
+/**
+ * Component con đọc tham số `redirect` / `returnUrl` trên URL và thực hiện điều hướng tự động.
+ */
 function RegisterRedirectContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
 
+  // Làm sạch đường dẫn chuyển hướng để tránh lỗ hổng Open Redirect
   const rawRedirect = searchParams.get('redirect') || searchParams.get('returnUrl') || '';
   const safeRedirect = sanitizeRedirectPath(rawRedirect);
 
+  // Kiểm tra trạng thái đăng nhập và phân quyền điều hướng theo vai trò tài khoản
   useEffect(() => {
     if (user) {
       if (user.role === 'staff') {
@@ -26,6 +38,7 @@ function RegisterRedirectContent() {
         router.replace(safeRedirect || '/');
       }
     } else {
+      // Chưa đăng nhập: chuyển sang trang đăng nhập ở chế độ đăng ký (mode=register)
       const target = safeRedirect
         ? `/login?mode=register&redirect=${encodeURIComponent(safeRedirect)}`
         : '/login?mode=register';
@@ -41,6 +54,10 @@ function RegisterRedirectContent() {
   );
 }
 
+/**
+ * Component trang `/register` bọc `RegisterRedirectContent` trong `Suspense`
+ * theo yêu cầu của Next.js App Router khi dùng `useSearchParams`.
+ */
 export default function RegisterPage() {
   return (
     <Suspense

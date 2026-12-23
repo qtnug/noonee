@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component thẻ hiển thị thông tin một món ăn trong danh sách thực đơn NooNee Food.
+ * Bao gồm ảnh món, nhãn nổi bật, nút yêu thích, đánh giá sao, số lượng đã bán,
+ * giá bán và nút mở modal chọn topping/thêm nhanh vào giỏ hàng.
+ */
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { CiStar, CiHeart, CiCirclePlus } from 'react-icons/ci';
@@ -8,6 +14,11 @@ import { formatVND } from '@/lib/utils';
 import { useFavorites } from '@/context/FavoritesContext';
 import ProductOptionsModal from './ProductOptionsModal';
 
+/**
+ * Thẻ sản phẩm hiển thị món ăn trên lưới thực đơn và trang chủ.
+ * @param product Dữ liệu chi tiết của món ăn.
+ * @param badgeText Nhãn hiển thị khi món được đánh dấu nổi bật (mặc định "Nổi bật").
+ */
 export default function ProductCard({
   product,
   badgeText = 'Nổi bật',
@@ -15,6 +26,7 @@ export default function ProductCard({
   product: Product;
   badgeText?: string;
 }) {
+  // Trạng thái đóng/mở modal tùy chọn topping và hiệu ứng nảy nút tim yêu thích
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const [heartPop, setHeartPop] = useState(false);
   const { isFavorite, toggleFavorite } = useFavorites();
@@ -22,7 +34,7 @@ export default function ProductCard({
 
   return (
     <div className="weather-card bg-white rounded-[14px] border border-[#e6dcd2] hover:border-[#fda4af] hover:-translate-y-1.5 hover:shadow-[0_14px_32px_-8px_rgba(163,0,41,0.14)] transition-all duration-300 flex flex-col overflow-hidden relative group/card h-full">
-      {/* Red Highlight Badge */}
+      {/* Nhãn nổi bật màu đỏ góc trên bên trái */}
       {product.isFeatured && (
         <div className="absolute top-3 left-3 z-10 pointer-events-none">
           <span className="bg-[#A30029]/95 backdrop-blur-xs text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">
@@ -31,7 +43,7 @@ export default function ProductCard({
         </div>
       )}
 
-      {/* Favorite Heart Button */}
+      {/* Nút trái tim lưu món yêu thích (ngăn nổi bọt sự kiện để không điều hướng nhầm) */}
       <button
         type="button"
         onClick={(e) => {
@@ -52,7 +64,7 @@ export default function ProductCard({
         <CiHeart className={`w-4 h-4 stroke-1 ${favorited ? 'text-[#A30029] fill-[#A30029]' : ''}`} />
       </button>
 
-      {/* Product Image Container (Full-bleed 1:1 Square) */}
+      {/* Khung ảnh món ăn (tỷ lệ vuông 1:1, phủ lớp mờ nếu món tạm hết hàng) */}
       <Link
         href={`/product/${product.slug}`}
         className="relative aspect-square w-full overflow-hidden bg-[#f8f4ef] block"
@@ -76,10 +88,10 @@ export default function ProductCard({
         )}
       </Link>
 
-      {/* Product Information */}
+      {/* Khu vực thông tin chi tiết món ăn */}
       <div className="weather-card-body p-3 sm:p-4 flex-1 flex flex-col justify-between bg-white">
         <div>
-          {/* Title & Rating */}
+          {/* Tên món & điểm đánh giá sao */}
           <div className="flex items-start justify-between gap-1.5 mb-1">
             <Link href={`/product/${product.slug}`} className="flex-1 min-w-0">
               <h3 className="font-bold text-[#0f172a] text-[14px] sm:text-[15px] leading-snug line-clamp-1 group-hover/card:text-[#A30029] transition-colors">
@@ -92,13 +104,13 @@ export default function ProductCard({
             </span>
           </div>
 
-          {/* Description */}
+          {/* Mô tả ngắn về món ăn */}
           <p className="text-[11px] sm:text-[13px] text-[#475569] line-clamp-1 sm:line-clamp-2 leading-relaxed mb-2.5 sm:mb-4">
             {product.description}
           </p>
         </div>
 
-        {/* Price & Action Button (Red Button) */}
+        {/* Giá bán, lượt bán & nút mở modal thêm vào giỏ */}
         <div className="pt-2.5 sm:pt-3 border-t border-[#f1ece6] flex items-center justify-between gap-1 sm:gap-2">
           <div className="min-w-0">
             <span className="text-[14px] sm:text-[16px] font-extrabold text-[#A30029] block leading-tight truncate">
@@ -132,7 +144,7 @@ export default function ProductCard({
         </div>
       </div>
 
-      {/* Quick Customization & Options Modal */}
+      {/* Modal chọn topping, ghi chú và số lượng nhanh */}
       <ProductOptionsModal
         product={product}
         isOpen={isOptionsOpen}

@@ -1,7 +1,14 @@
 'use client';
 
+/**
+ * Component hiệu ứng xuất hiện khi cuộn trang (Scroll Reveal) dùng chung cho NooNee Food.
+ * Sử dụng IntersectionObserver để kích hoạt hiệu ứng trượt/mờ dần một lần hoặc lặp lại,
+ * đồng thời tôn trọng tùy chọn giảm chuyển động (prefers-reduced-motion) của trình duyệt.
+ */
+
 import React, { useEffect, useRef, useState } from 'react';
 
+/** Các kiểu hiệu ứng xuất hiện được hỗ trợ. */
 export type RevealAnimation =
   | 'fade-up'
   | 'fade-down'
@@ -10,18 +17,22 @@ export type RevealAnimation =
   | 'fade-in'
   | 'zoom-in';
 
+/** Props cấu hình hiệu ứng xuất hiện cho ScrollReveal. */
 export interface ScrollRevealProps {
   children: React.ReactNode;
   animation?: RevealAnimation;
-  delay?: number; // Delay in milliseconds
-  duration?: number; // Duration in milliseconds
-  threshold?: number; // IntersectionObserver threshold (0 to 1)
+  delay?: number; // Độ trễ trước khi chạy hiệu ứng (tính bằng mili-giây)
+  duration?: number; // Thời lượng hiệu ứng (tính bằng mili-giây)
+  threshold?: number; // Ngưỡng hiển thị trong viewport của IntersectionObserver (0 đến 1)
   className?: string;
   style?: React.CSSProperties;
   once?: boolean;
   as?: React.ElementType;
 }
 
+/**
+ * Bọc nội dung con và kích hoạt hiệu ứng chuyển động mượt khi phần tử đi vào vùng nhìn thấy.
+ */
 export default function ScrollReveal({
   children,
   animation = 'fade-up',
@@ -36,8 +47,9 @@ export default function ScrollReveal({
   const [isRevealed, setIsRevealed] = useState(false);
   const elementRef = useRef<HTMLDivElement>(null);
 
+  // Theo dõi phần tử trong viewport bằng IntersectionObserver để kích hoạt hiển thị
   useEffect(() => {
-    // Respect user's reduced motion setting
+    // Tôn trọng tùy chọn giảm chuyển động (Reduced Motion) của hệ điều hành/trình duyệt
     if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setIsRevealed(true);
       return;
@@ -46,6 +58,7 @@ export default function ScrollReveal({
     const node = elementRef.current;
     if (!node) return;
 
+    // Fallback: hiển thị ngay nếu trình duyệt không hỗ trợ IntersectionObserver
     if (!('IntersectionObserver' in window)) {
       setIsRevealed(true);
       return;
@@ -56,6 +69,7 @@ export default function ScrollReveal({
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             setIsRevealed(true);
+            // Ngừng theo dõi nếu chỉ chạy hiệu ứng một lần
             if (once) {
               observer.unobserve(entry.target);
             }
@@ -77,6 +91,7 @@ export default function ScrollReveal({
     };
   }, [threshold, once]);
 
+  // Tính giá trị CSS transform ban đầu trước khi phần tử xuất hiện theo từng loại animation
   const getInitialTransform = (): string => {
     switch (animation) {
       case 'fade-up':
@@ -95,6 +110,7 @@ export default function ScrollReveal({
     }
   };
 
+  // Gộp style động cho độ mờ, biến đổi vị trí và đường cong chuyển động cubic-bezier
   const dynamicStyle: React.CSSProperties = {
     opacity: isRevealed ? 1 : 0,
     transform: isRevealed ? 'none' : getInitialTransform(),

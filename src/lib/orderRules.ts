@@ -1,9 +1,23 @@
-// Shared business rules for Completed lock, Review eligibility, Table QR auth, and Dine-in pricing.
+/**
+ * Các quy tắc nghiệp vụ dùng chung (Shared Business Rules) cho đơn hàng NooNee Food:
+ * - Khóa chỉnh sửa đơn đã hoàn thành/hủy (`isOrderLocked`)
+ * - Kiểm tra quyền đánh giá món từ đơn hàng (`canUserReviewOrder`)
+ * - Xác thực bàn ăn qua mã QR tại quán (`matchActiveTableByQr`)
+ * - Tính giá từng dòng món ăn tại bàn kèm topping hợp lệ (`computeDineInLinePrice`)
+ * - Tính tổng tiền đơn hàng đồng bộ giữa Checkout Client và API Server (`calculateOrderPricing`)
+ */
 
+/**
+ * Kiểm tra đơn hàng đã ở trạng thái khóa (`Completed` hoặc `Cancelled`) không thể thay đổi trạng thái nữa.
+ */
 export function isOrderLocked(status: string | undefined | null): boolean {
   return status === 'Completed' || status === 'Cancelled';
 }
 
+/**
+ * Xác thực người dùng hoặc khách vãng lai (theo `orderCode`) có đủ điều kiện đánh giá sản phẩm trong đơn hay không.
+ * Yêu cầu đơn đã hoàn thành (`Completed`), có chứa `productId` và khớp chủ sở hữu đơn hàng.
+ */
 export function canUserReviewOrder(
   order: {
     status: string;
@@ -20,9 +34,13 @@ export function canUserReviewOrder(
   if (userId) {
     return order.userId === userId && (!orderCode || order.orderCode === orderCode);
   }
+  // Khách chưa đăng nhập chỉ được đánh giá đơn khách vãng lai (userId trống) khớp đúng orderCode
   return Boolean(orderCode && order.orderCode === orderCode && !order.userId);
 }
 
+/**
+ * Đối chiếu thông tin bàn ăn đang hoạt động tại chi nhánh dựa trên `branchId`, `tableNumber` và `qrToken`.
+ */
 export function matchActiveTableByQr<
   T extends { branchId: number; tableNumber: string; qrToken: string; isActive: boolean }
 >(tables: T[], branchId: number, tableNumber: string, token?: string | null): T | null {
@@ -40,6 +58,10 @@ export function matchActiveTableByQr<
   );
 }
 
+/**
+ * Tính đơn giá cho món đặt tại bàn (Dine-in) bằng cách cộng giá gốc của món với các topping hợp lệ từ DB.
+ * Tự động khử trùng lặp topping theo `id` và bỏ qua giá topping giả mạo từ phía client.
+ */
 export function computeDineInLinePrice(
   product: { price: number; toppings?: { id: string | number; name: string; price: number }[] },
   requestedToppings?: any[] | null
@@ -78,12 +100,14 @@ export function computeDineInLinePrice(
   return { unitPrice: Math.max(0, Number(product.price) || 0) + extra, toppingNames, matchedToppings };
 }
 
+/** Thông tin mã giảm phí vận chuyển truyền vào bộ tính giá đơn hàng */
 export interface OrderPricingFreeshipCouponInput {
   code?: string | null;
   discountValue?: number | null;
   discountAmount?: number | null;
 }
 
+/** Đầu vào chuẩn cho hàm tính tổng tiền đơn hàng `calculateOrderPricing` */
 export interface OrderPricingInput {
   subtotal: number;
   baseShippingFee: number;
@@ -95,6 +119,7 @@ export interface OrderPricingInput {
   useWallet?: boolean;
 }
 
+/** Kết quả chi tiết từng khoản giảm giá, phí ship, khấu trừ ví và tổng thanh toán cuối cùng */
 export interface OrderPricingResult {
   subtotal: number;
   baseShippingFee: number;
@@ -112,22 +137,25 @@ export interface OrderPricingResult {
   isFullyPaidByWallet: boolean;
 }
 
+/** Ép giá trị đầu vào thành số hữu hạn không âm (trả về 0 nếu NaN, Infinity hoặc <= 0) */
 function toNonNegativeFinite(value: unknown): number {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 /**
- * Shared pure checkout & server order pricing calculator.
- * Ensures client (checkout/page.tsx) and server (POST /api/orders) compute identical totals.
+ * Bộ tính toán giá đơn hàng thuần túy dùng chung giữa client (`checkout/page.tsx`) và server (`POST /api/orders`).
+ * Bảo đảm số tiền tạm tính, giảm phí ship thành viên, freeship coupon, giảm giá món và trừ ví khớp nhau tuyệt đối.
  */
 export function calculateOrderPricing(input: OrderPricingInput): OrderPricingResult {
+  // Bước 1: Tính phí ship còn lại sau ưu đãi hạng thành viên
   const subtotal = Math.round(toNonNegativeFinite(input.subtotal));
   const baseShippingFee = Math.round(toNonNegativeFinite(input.baseShippingFee));
   const rawMemberShippingDiscount = Math.round(toNonNegativeFinite(input.memberShippingDiscount));
   const memberShippingDiscount = Math.min(baseShippingFee, rawMemberShippingDiscount);
   const shippingFeeAfterMember = Math.max(0, baseShippingFee - memberShippingDiscount);
 
+  // Bước 2: Áp dụng mã Freeship (miễn 100% với mã FREESHIP hoặc discountValue <= 0, ngược lại trừ tối đa theo discountAmount)
   const freeship = input.freeshipCoupon ?? null;
   const hasExplicitFreeshipValue =
     freeship !== null &&
@@ -148,10 +176,12 @@ export function calculateOrderPricing(input: OrderPricingInput): OrderPricingRes
       : Math.min(shippingFeeAfterMember, Math.round(toNonNegativeFinite(freeship.discountAmount)));
   const finalShippingFee = Math.max(0, shippingFeeAfterMember - freeshipCouponDiscount);
 
+  // Bước 3: Cộng dồn giảm giá món ăn (coupon + ưu đãi đặt nhóm), chặn trần không vượt quá subtotal
   const foodCouponDiscount = Math.round(toNonNegativeFinite(input.foodCouponDiscount));
   const groupDiscountAmount = Math.round(toNonNegativeFinite(input.groupDiscountAmount));
   const totalFoodDiscount = Math.min(subtotal, foodCouponDiscount + groupDiscountAmount);
 
+  // Bước 4: Tính tổng trước ví và khấu trừ số dư ví NooNee Pay (nếu khách bật thanh toán bằng ví)
   const totalBeforeWallet = Math.max(0, subtotal - totalFoodDiscount) + finalShippingFee;
   const availableWallet = Math.round(toNonNegativeFinite(input.walletBalance));
   const walletDeduction =

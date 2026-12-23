@@ -1,3 +1,9 @@
+/**
+ * API Route nhập hàng loạt món ăn từ dữ liệu bảng tính/Excel (`POST /api/admin/products/import`).
+ * Thuộc tính năng Quản lý Thực đơn của NooNee Food: chỉ dành cho Tổng quản lý (Admin) để kiểm tra hợp lệ,
+ * ánh xạ danh mục và lưu từng món ăn mới vào cơ sở dữ liệu SQL Server.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { createProduct, getCategories } from '@/lib/db';
 import { resolveLiveAdmin, AuthError } from '@/lib/auth';
@@ -5,8 +11,12 @@ import { generateSlug } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Xử lý danh sách món ăn gửi lên từ tệp Excel/CSV, kiểm tra từng dòng và ghi nhận lỗi chi tiết theo số dòng.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Chỉ Admin mới được phép nhập thực đơn hàng loạt
     try {
       await resolveLiveAdmin(request);
     } catch (authErr) {
@@ -26,6 +36,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Tạo bảng tra cứu nhanh danh mục theo tên (chữ thường) và theo ID để ánh xạ dữ liệu import
     const categories = await getCategories();
     const catMapByName = new Map<string, number>();
     const catMapById = new Map<number, number>();
@@ -39,9 +50,10 @@ export async function POST(request: NextRequest) {
     let insertedCount = 0;
     const errors: string[] = [];
 
+    // Duyệt từng dòng dữ liệu món ăn (chỉ số dòng Excel bắt đầu từ 2 do dòng 1 là tiêu đề cột)
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      const rowNum = i + 2; // Excel row numbering offset
+      const rowNum = i + 2; // Độ lệch số dòng trong Excel (bỏ qua dòng tiêu đề)
 
       const name = String(item.name || item['Tên món'] || item['Tên món ăn'] || '').trim();
       if (!name) {
@@ -56,7 +68,7 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      // Determine category ID from categoryId or categoryName
+      // Xác định ID danh mục từ categoryId hoặc categoryName (hỗ trợ cả tên tiếng Việt và ID dạng chuỗi)
       let categoryId = defaultCatId;
       const rawCat = item.categoryId ?? item.categoryName ?? item['Danh mục'] ?? item['Tên danh mục'];
 
@@ -67,7 +79,7 @@ export async function POST(request: NextRequest) {
         if (catMapByName.has(catStr)) {
           categoryId = catMapByName.get(catStr)!;
         } else {
-          // Check if it's a numeric string
+          // Kiểm tra xem giá trị nhập vào có phải ID danh mục dạng chuỗi số hay không
           const parsedId = parseInt(catStr);
           if (!isNaN(parsedId) && catMapById.has(parsedId)) {
             categoryId = parsedId;
@@ -75,6 +87,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Chuẩn hóa các trường tùy chọn (mô tả, ảnh mặc định, trạng thái còn hàng, nổi bật, thời gian chuẩn bị, slug)
       const description = String(item.description ?? item['Mô tả'] ?? '').trim();
       const image = String(
         item.image ??

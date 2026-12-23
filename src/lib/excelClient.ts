@@ -1,14 +1,24 @@
 'use client';
 
+/**
+ * Tiện ích xử lý file Excel (.xlsx) và CSV phía trình duyệt cho trang quản trị NooNee Food.
+ * Hỗ trợ xuất báo cáo/dữ liệu nhiều sheet ra tệp .xlsx và đọc dữ liệu import từ tệp .xlsx/.csv
+ * mà không phụ thuộc vào thư viện SheetJS.
+ */
+
 import writeXlsxFile, { type Sheet, type SheetData, type CellObject } from 'write-excel-file/browser';
 import { readSheet } from 'read-excel-file/browser';
 
+/** Định nghĩa dữ liệu đầu vào cho một sheet khi xuất file Excel */
 export interface ExcelSheetInput {
   name: string;
   rows: Record<string, unknown>[];
   columnWidths?: number[];
 }
 
+/**
+ * Chuyển đổi giá trị JS bất kỳ thành đối tượng ô (CellObject) đúng kiểu cho `write-excel-file`.
+ */
 function toCellObject(val: unknown): CellObject {
   if (typeof val === 'number' && Number.isFinite(val)) {
     return { type: Number, value: val };
@@ -22,6 +32,9 @@ function toCellObject(val: unknown): CellObject {
   return { type: String, value: val === null || val === undefined ? '' : String(val) };
 }
 
+/**
+ * Xây dựng mảng dữ liệu 2 chiều (dòng tiêu đề in đậm + các dòng dữ liệu) cho một sheet Excel.
+ */
 function buildSheetData(rows: Record<string, unknown>[]): SheetData {
   if (!rows || rows.length === 0) return [[]];
   const headers = Object.keys(rows[0]);
@@ -31,12 +44,13 @@ function buildSheetData(rows: Record<string, unknown>[]): SheetData {
 }
 
 /**
- * Export one or more object arrays into an .xlsx download without SheetJS.
+ * Xuất một hoặc nhiều mảng đối tượng thành tệp .xlsx tải về trực tiếp trên trình duyệt (không dùng SheetJS).
  */
 export async function exportSheetsToXlsx(sheets: ExcelSheetInput[], fileName: string): Promise<void> {
   const nonEmptySheets = sheets.filter((s) => s.rows.length > 0);
   if (nonEmptySheets.length === 0) return;
 
+  // Tên sheet trong Excel giới hạn tối đa 31 ký tự
   const payload: Sheet<File | Blob | ArrayBuffer>[] = nonEmptySheets.map((s) => ({
     sheet: s.name.slice(0, 31),
     data: buildSheetData(s.rows),
@@ -46,6 +60,9 @@ export async function exportSheetsToXlsx(sheets: ExcelSheetInput[], fileName: st
   await writeXlsxFile(payload).toFile(fileName);
 }
 
+/**
+ * Bộ phân tích cú pháp CSV thủ công, hỗ trợ BOM UTF-8, dấu ngoặc kép thoát (`""`) và xuống dòng trong ô.
+ */
 function parseCsvRows(text: string): string[][] {
   const clean = text.replace(/^\uFEFF/, '');
   const rows: string[][] = [];
@@ -95,7 +112,7 @@ function parseCsvRows(text: string): string[][] {
 }
 
 /**
- * Parse an uploaded .xlsx or .csv file into an array of header-keyed objects.
+ * Đọc tệp .xlsx hoặc .csv người dùng tải lên và chuyển thành mảng đối tượng lấy dòng đầu tiên làm khóa (header).
  */
 export async function parseSpreadsheetFile(file: File): Promise<Record<string, unknown>[]> {
   const lower = file.name.toLowerCase();
@@ -109,6 +126,7 @@ export async function parseSpreadsheetFile(file: File): Promise<Record<string, u
 
   for (let i = 1; i < rawRows.length; i++) {
     const cells = rawRows[i];
+    // Bỏ qua các dòng hoàn toàn trống
     if (!cells || cells.every((c) => c === null || c === undefined || String(c).trim() === '')) {
       continue;
     }

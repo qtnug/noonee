@@ -1,7 +1,17 @@
+/* ============================================================================
+   Tệp CSS toàn cục (Global Stylesheet) của dự án NooNee Food.
+   Bao gồm:
+   - Các layer nền của Tailwind CSS (@tailwind base, components, utilities).
+   - Khai báo font chữ thương hiệu (Friem) và thiết lập typography mặc định.
+   - Thanh cuộn tùy chỉnh, hiệu ứng chuyển động (marquee, băng chuyền món bán chạy, modal, tim yêu thích).
+   - Hệ thống giao diện thích ứng theo thời tiết và thời gian trong ngày (rain, hot, cold, night).
+   ============================================================================ */
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* Khai báo font chữ hiển thị thương hiệu Friem */
 @font-face {
   font-family: 'Friem';
   src: url('/fonts/Friem-Regular.ttf') format('truetype');
@@ -15,6 +25,7 @@
   letter-spacing: 0.04em;
 }
 
+/* Thiết lập nền tảng mặc định cho body và các thẻ tiêu đề */
 @layer base {
   body {
     background-color: #FFFAF0;
@@ -33,7 +44,7 @@
   }
 }
 
-/* Custom scrollbar matching clean red-white aesthetic */
+/* Thanh cuộn tùy chỉnh phù hợp với tông màu sáng tối giản */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -49,6 +60,7 @@
   background: #cbd5e1;
 }
 
+/* Hiệu ứng nổi nhẹ lặp lại cho các huy hiệu (badge) */
 @keyframes floatBadge {
   0%, 100% { transform: translateY(0px); }
   50% { transform: translateY(-3px); }
@@ -58,7 +70,7 @@
   animation: floatBadge 3s ease-in-out infinite;
 }
 
-/* Auto Responsive safety */
+/* Đảm bảo cuộn mượt và chống tràn ngang trên mọi thiết bị (Auto Responsive) */
 html {
   scroll-behavior: smooth;
 }
@@ -68,7 +80,7 @@ html, body {
   max-width: 100%;
 }
 
-/* === Marquee (NavbarPromoMarquee infinite scroll) === */
+/* === Hiệu ứng chữ chạy vô hạn cho thanh thông báo khuyến mãi (NavbarPromoMarquee) === */
 @keyframes marquee {
   from { transform: translateX(0); }
   to { transform: translateX(-50%); }
@@ -78,7 +90,7 @@ html, body {
   animation: marquee 20s linear infinite;
 }
 
-/* === Conveyor Belt Marquee for Best Sellers === */
+/* === Hiệu ứng băng chuyền ngang cho danh sách món bán chạy (Best Sellers) === */
 @keyframes foodConveyor {
   0% { transform: translate3d(0, 0, 0); }
   100% { transform: translate3d(-50%, 0, 0); }
@@ -91,11 +103,12 @@ html, body {
   will-change: transform;
 }
 
+/* Tạm dừng băng chuyền khi người dùng di chuột vào để dễ xem hoặc chọn món */
 .animate-food-conveyor:hover {
   animation-play-state: paused;
 }
 
-/* === Smooth Entrance Utilities (Polyfill for animate-in classes across Modals & Dropdowns) === */
+/* === Các lớp hiệu ứng xuất hiện mượt (Polyfill cho các class animate-in của Modal & Dropdown) === */
 @keyframes enterFadeSlideDown {
   from { opacity: 0; transform: translateY(-6px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -135,7 +148,7 @@ html, body {
   animation: heartPop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-/* Subtle glossy button shine on hover */
+/* Hiệu ứng vệt sáng bóng lướt qua nút khi di chuột (hover) */
 .btn-shine {
   position: relative;
   overflow: hidden;
@@ -157,15 +170,15 @@ html, body {
 }
 
 /* ============================================================================
-   Site-Wide Weather & Time Adaptive Themes (rain | hot | night | cold)
-   Covers pages, typography, accents, cards, drawers, dropdowns & portal popups
-   (Never active on /admin or /dine-in where data-weather-theme="default")
+   Giao diện thích ứng theo thời tiết & khung giờ trên toàn website (rain | hot | night | cold)
+   Áp dụng cho các trang, chữ, màu nhấn, thẻ món, ngăn kéo, menu thả xuống & popup portal
+   (Không bao giờ kích hoạt tại /admin hoặc /dine-in vì data-weather-theme="default")
    ============================================================================ */
 .weather-theme-root {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-/* 1. RAIN — Misty blue surfaces with black text */
+/* 1. TRỜI MƯA (RAIN) — Bề mặt xanh sương dịu kết hợp chữ đen rõ nét */
 html[data-weather-theme="rain"] {
   --wt-page-bg: #e3eef8;
   --wt-band-bg: linear-gradient(160deg, #cfe0f2 0%, #e3eef8 60%, #edf4fb 100%);
@@ -180,7 +193,7 @@ html[data-weather-theme="rain"] {
   --wt-marquee-bg: linear-gradient(90deg, #172e4d 0%, #1d4ed8 50%, #172e4d 100%);
 }
 
-/* 2. HOT (>35°C) — Warm sunlit surfaces with black text */
+/* 2. TRỜI NÓNG (>35°C) — Bề mặt vàng nắng ấm áp kết hợp chữ đen */
 html[data-weather-theme="hot"] {
   --wt-page-bg: #fff2d6;
   --wt-band-bg: radial-gradient(circle at 86% 12%, rgba(251, 146, 60, 0.28), transparent 44%),
@@ -196,7 +209,7 @@ html[data-weather-theme="hot"] {
   --wt-marquee-bg: linear-gradient(90deg, #7c2d12 0%, #ea580c 50%, #7c2d12 100%);
 }
 
-/* 3. COLD (<18°C) — Frost-ice surfaces with black text */
+/* 3. TRỜI LẠNH (<18°C) — Bề mặt băng giá tươi mát kết hợp chữ đen */
 html[data-weather-theme="cold"] {
   --wt-page-bg: #e4f2ff;
   --wt-band-bg: radial-gradient(circle at 82% 14%, rgba(125, 211, 252, 0.28), transparent 44%),
@@ -212,7 +225,7 @@ html[data-weather-theme="cold"] {
   --wt-marquee-bg: linear-gradient(90deg, #0c4a6e 0%, #0284c7 50%, #0c4a6e 100%);
 }
 
-/* 4. NIGHT (20:00 - 22:30) — Dark slate surfaces & popups with white text */
+/* 4. BAN ĐÊM (20:00 - 22:30) — Bề mặt nền tối xanh đen và popup tương thích chữ trắng */
 html[data-weather-theme="night"] {
   --wt-page-bg: #0b1220;
   --wt-band-bg: radial-gradient(circle at 82% 16%, rgba(99, 102, 241, 0.22), transparent 40%),
@@ -229,7 +242,7 @@ html[data-weather-theme="night"] {
   --wt-marquee-bg: linear-gradient(90deg, #0f172a 0%, #312e81 50%, #0f172a 100%);
 }
 
-/* Shared Theme Application Rules (active whenever theme !== "default") */
+/* Quy tắc áp dụng biến giao diện dùng chung (kích hoạt bất cứ khi nào theme !== "default") */
 html[data-weather-theme="rain"] body,
 html[data-weather-theme="hot"] body,
 html[data-weather-theme="cold"] body,
@@ -242,14 +255,14 @@ html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="bg-[#
   color: var(--wt-heading) !important;
 }
 
-/* Hero & section header bands */
+/* Vùng Hero & phần đầu các section */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-hero,
 html[data-weather-theme]:not([data-weather-theme="default"]) main [class*="from-[#fff1f2]"] {
   background: var(--wt-band-bg) !important;
   border-color: var(--wt-border) !important;
 }
 
-/* Navbar, Promo Marquee, Mobile Bottom Nav & Footer */
+/* Thanh điều hướng (Navbar), dải chữ chạy khuyến mãi, điều hướng di động & chân trang (Footer) */
 html[data-weather-theme]:not([data-weather-theme="default"]) header {
   background: var(--wt-nav-bg) !important;
   border-color: var(--wt-border) !important;
@@ -268,7 +281,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) footer {
   color: var(--wt-body) !important;
 }
 
-/* Cards, Drawers, Dropdowns, Toasts, Chatbot & Portal Modals (ProductOptionsModal, CartDrawer, etc.) */
+/* Thẻ sản phẩm, ngăn kéo, menu thả xuống, thông báo toast, Chatbot & các popup portal (ProductOptionsModal, CartDrawer...) */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-card,
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-card-body,
 html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-white,
@@ -281,7 +294,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-wh
   color: var(--wt-heading) !important;
 }
 
-/* Subtle secondary panels inside popups, drawers, chat & pages */
+/* Các khối nền phụ bên trong popup, ngăn kéo, khung chat & trang nội dung */
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#f8fafc]"],
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="bg-[#fdfcfb]"],
 html[data-weather-theme]:not([data-weather-theme="default"]) body .bg-gray-50,
@@ -291,6 +304,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="z-50"
   border-color: var(--wt-border) !important;
 }
 
+/* Ghi đè nền sáng sang nền tối dịu khi ở chế độ ban đêm (night) */
 html[data-weather-theme="night"] body [class*="from-white"],
 html[data-weather-theme="night"] body [class*="from-red-50"],
 html[data-weather-theme="night"] body [class*="bg-[#fff1f2]"],
@@ -314,7 +328,7 @@ html[data-weather-theme="night"] body .text-amber-700 {
   color: #fde68a !important;
 }
 
-/* Typography — Neutral text strictly switches between black (light themes) and white (night theme) */
+/* Chữ hiển thị — Chữ trung tính chuyển đổi chặt chẽ giữa đen (giao diện sáng) và trắng (giao diện ban đêm) */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-heading,
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#0f172a]"],
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="text-[#181d26]"],
@@ -342,7 +356,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) footer li {
   color: var(--wt-body) !important;
 }
 
-/* Borders & Dividers across pages and popups */
+/* Đường viền & dải phân cách trên các trang và popup */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-divider,
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#dddddd]"],
 html[data-weather-theme]:not([data-weather-theme="default"]) body [class*="border-[#e6dcd2]"],
@@ -354,7 +368,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body .border-gray-1
   border-color: var(--wt-border) !important;
 }
 
-/* Form Inputs, Selects & Textareas (pages + popups + chatbot) */
+/* Ô nhập liệu, hộp chọn & vùng nhập văn bản (trên trang, popup & chatbot) */
 html[data-weather-theme]:not([data-weather-theme="default"]) body input:not([type="checkbox"]):not([type="radio"]),
 html[data-weather-theme]:not([data-weather-theme="default"]) body select,
 html[data-weather-theme]:not([data-weather-theme="default"]) body textarea {
@@ -363,6 +377,7 @@ html[data-weather-theme]:not([data-weather-theme="default"]) body textarea {
   color: var(--wt-heading) !important;
 }
 
+/* Nút phụ thích ứng theo bảng màu thời tiết */
 html[data-weather-theme]:not([data-weather-theme="default"]) .weather-secondary-btn {
   background-color: var(--wt-surface-bg) !important;
   border-color: var(--wt-border) !important;

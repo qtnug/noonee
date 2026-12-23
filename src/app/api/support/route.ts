@@ -1,3 +1,9 @@
+/**
+ * API Route quản lý tin nhắn hỗ trợ và khiếu nại gắn với đơn hàng.
+ * Thuộc tính năng Trung tâm hỗ trợ khách hàng / Chat CSKH của NooNee Food.
+ * - GET: Lấy lịch sử tin nhắn hỗ trợ theo `orderCode` hoặc `userId` (kiểm tra quyền sở hữu đơn hàng).
+ * - POST: Gửi tin nhắn hỗ trợ/khiếu nại mới, chống giả mạo vai trò `admin` từ phía client.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupportMessages, createSupportMessage, getOrderByCode, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
@@ -5,6 +11,10 @@ import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * GET /api/support
+ * Lấy danh sách tin nhắn hỗ trợ. Admin có thể tra cứu theo `userId` bất kỳ; khách hàng chỉ xem được hội thoại của đơn mình sở hữu.
+ */
 export async function GET(request: NextRequest) {
   try {
     let authUser;
@@ -39,8 +49,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * POST /api/support
+ * Gửi tin nhắn hỗ trợ hoặc phản hồi từ CSKH/Admin cho một đơn hàng cụ thể.
+ */
 export async function POST(request: NextRequest) {
   try {
+    // Giới hạn tần suất gửi tin nhắn hỗ trợ theo IP (tối đa 20 tin/phút)
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`support:${ip}`, 20, 60000);
     if (!rateCheck.allowed) {
@@ -60,8 +75,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Prevent role spoofing (H12)
-    // Only verified admin users can post with senderRole === 'admin'
+    // Ngăn chặn giả mạo vai trò người gửi:
+    // Chỉ tài khoản đã xác thực role === 'admin' mới được phép gửi tin nhắn với senderRole === 'admin'
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -76,7 +91,7 @@ export async function POST(request: NextRequest) {
       resolvedRole = 'admin';
     }
 
-    // Require orderCode for customer support inquiries
+    // Bắt buộc phải có mã đơn hàng hợp lệ và thuộc quyền sở hữu khi khách hàng gửi yêu cầu hỗ trợ
     const cleanOrderCode = orderCode ? String(orderCode).trim().replace(/^#+/, '') : '';
     if (resolvedRole === 'customer' && !cleanOrderCode) {
       return NextResponse.json(
@@ -89,6 +104,7 @@ export async function POST(request: NextRequest) {
       if (!order || order.userId !== authUser.id) return NextResponse.json({ success: false, message: 'Không có quyền gửi tin nhắn cho đơn này' }, { status: 403 });
     }
 
+    // Nếu Admin trả lời theo mã đơn hàng, gắn userId đích theo chủ đơn hàng đó để khách hàng nhận được phản hồi
     let resolvedUserId = authUser.id;
     if (resolvedRole === 'admin' && cleanOrderCode) {
       const order = await getOrderByCode(cleanOrderCode);

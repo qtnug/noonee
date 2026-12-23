@@ -1,3 +1,9 @@
+/**
+ * API Route cập nhật và xóa một món ăn cụ thể theo ID.
+ * Thuộc tính năng Quản lý thực đơn (Admin Portal / Manager Portal) của NooNee Food.
+ * - PUT: Chỉnh sửa thông tin món ăn (giá, tên, mô tả, topping, trạng thái còn bán, chi nhánh).
+ * - DELETE: Xóa vĩnh viễn món ăn (chỉ Admin mới có quyền).
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getProductById, updateProduct, deleteProduct, logAdminAction, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, AuthError } from '@/lib/auth';
@@ -5,6 +11,9 @@ import { sanitizeText } from '@/lib/security';
 import { generateSlug } from '@/lib/utils';
 import type { Product } from '@/types';
 
+/**
+ * Ánh xạ lỗi SQL Server khi cập nhật/xóa món ăn sang HTTP response phù hợp.
+ */
 function mapProductSqlError(error: any, conflictMessage: string, fallbackMessage: string) {
   const num = Number(error?.number ?? error?.originalError?.info?.number);
   if (num === 547 || num === 2627 || num === 2601) {
@@ -22,6 +31,11 @@ function mapProductSqlError(error: any, conflictMessage: string, fallbackMessage
   return NextResponse.json({ success: false, message: fallbackMessage }, { status: 500 });
 }
 
+/**
+ * PUT /api/products/[id]
+ * Cập nhật thông tin món ăn. Manager chỉ được sửa món thuộc chi nhánh mình hoặc món dùng chung,
+ * và không thể tự ý đổi branchId sang cơ sở khác.
+ */
 export async function PUT(
   request: NextRequest,
   { params }: { params: { id: string } }
@@ -60,6 +74,7 @@ export async function PUT(
       return NextResponse.json({ success: false, message: 'Dữ liệu cập nhật không hợp lệ' }, { status: 400 });
     }
 
+    // Chuẩn hóa và kiểm tra từng trường dữ liệu được gửi lên để cập nhật từng phần
     const updateData: Partial<Product> = {};
 
     if (body.name !== undefined) {
@@ -151,6 +166,7 @@ export async function PUT(
       }
     }
 
+    // Kiểm tra quyền chi nhánh nếu người thực hiện là Manager
     if (liveUser.role === 'manager') {
       const managerBranch = liveUser.branchId || 1;
       const existing = await getProductById(id);
@@ -163,7 +179,7 @@ export async function PUT(
           { status: 403 }
         );
       }
-      // Lock branchId so manager cannot reassign dish to another branch
+      // Khóa trường branchId để quản lý cơ sở không thể chuyển món ăn sang cơ sở khác
       updateData.branchId = existing.branchId ?? null;
     }
 
@@ -198,6 +214,10 @@ export async function PUT(
   }
 }
 
+/**
+ * DELETE /api/products/[id]
+ * Xóa món ăn khỏi hệ thống (chỉ cho phép Tổng quản lý - Admin).
+ */
 export async function DELETE(
   request: NextRequest,
   { params }: { params: { id: string } }

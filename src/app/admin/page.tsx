@@ -1,5 +1,15 @@
 'use client';
 
+/**
+ * Trang Tổng quan Quản trị (/admin) của hệ thống NooNee Food.
+ * Cung cấp bảng điều khiển phân tích thời gian thực cho Admin và Quản lý chi nhánh, bao gồm:
+ * - Chỉ số KPI (doanh thu, số đơn, giá trị TB/đơn AOV, đơn đang xử lý, số phần ăn, khách hàng, đánh giá).
+ * - Lọc theo kỳ báo cáo (hôm nay, tuần, tháng, quý, toàn thời gian) và theo chi nhánh.
+ * - Biểu đồ xu hướng doanh thu, phân bổ trạng thái đơn, Top món bán chạy.
+ * - Danh sách khách hàng VIP, phương thức thanh toán, món bán chậm, đánh giá cao/thấp & phản hồi mới.
+ * - Bảng đơn hàng mới nhất hỗ trợ cập nhật trạng thái nhanh và xuất báo cáo Excel (.xlsx).
+ */
+
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -47,15 +57,25 @@ import {
   CartesianGrid,
 } from 'recharts';
 
+/**
+ * Component chính hiển thị trang tổng quan hoạt động kinh doanh của NooNee Food.
+ */
 export default function AdminOverviewPage() {
+  // Kiểm tra vai trò tài khoản hiện tại (Admin xem toàn bộ kỳ; Manager chỉ xem dữ liệu hôm nay)
   const { isAdmin, isManager } = useAuth();
   const [stats, setStats] = useState<any>(null);
   const [periodState, setPeriod] = useState<'today' | 'week' | 'month' | 'quarter' | 'all'>('week');
+  // Quy tắc nghiệp vụ: Manager luôn bị khóa kỳ báo cáo ở mức 'today' để bảo mật doanh thu dài hạn
   const period = isManager ? 'today' : periodState;
   const { adminBranch: selectedBranch } = useAdminBranch();
   const [updatingCode, setUpdatingCode] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  /**
+   * Gọi API lấy dữ liệu thống kê tổng hợp theo kỳ báo cáo và chi nhánh đang chọn.
+   * @param p Kỳ báo cáo (today | week | month | quarter | all).
+   * @param b Mã chi nhánh ('all', '1', '2').
+   */
   const fetchStats = async (p = period, b = selectedBranch) => {
     try {
       const res = await fetch(`/api/admin/stats?period=${p}&branch=${b}`);
@@ -68,18 +88,24 @@ export default function AdminOverviewPage() {
     }
   };
 
+  // Tải lại số liệu thống kê mỗi khi người dùng đổi kỳ báo cáo hoặc chi nhánh
   useEffect(() => {
     fetchStats(period, selectedBranch);
   }, [period, selectedBranch]);
 
+  // Tự động làm mới dữ liệu (polling) mỗi 8 giây để theo dõi đơn hàng mới theo thời gian thực
   useEffect(() => {
     const interval = setInterval(() => fetchStats(period, selectedBranch), 8000);
     return () => clearInterval(interval);
   }, [period, selectedBranch]);
 
+  /**
+   * Cập nhật nhanh trạng thái xử lý đơn hàng (và trạng thái thanh toán nếu cần) ngay trên bảng.
+   * Áp dụng Optimistic UI update để giao diện phản hồi tức thì trước khi đồng bộ lại với server.
+   */
   const handleUpdateStatus = async (orderCode: string, newStatus: string, newPaymentStatus?: string) => {
     setUpdatingCode(orderCode);
-    // Optimistic UI update
+    // Cập nhật lạc quan (Optimistic UI) trên state hiện tại trước khi API phản hồi
     setStats((prev: any) => {
       if (!prev) return prev;
       return {
@@ -98,6 +124,7 @@ export default function AdminOverviewPage() {
     });
 
     try {
+      // Gửi yêu cầu PATCH cập nhật trạng thái đơn xuống backend
       const res = await fetch(`/api/orders/${orderCode}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -115,15 +142,18 @@ export default function AdminOverviewPage() {
         setToastMessage(`Đã cập nhật đơn #${orderCode} sang [${labels[newStatus] || newStatus}]`);
         setTimeout(() => setToastMessage(null), 3000);
       }
+      // Tải lại số liệu mới nhất để đồng bộ các bộ đếm KPI
       fetchStats(period);
     } catch (e) {
       console.error(e);
+      // Khôi phục lại dữ liệu từ server nếu cập nhật thất bại
       fetchStats(period);
     } finally {
       setUpdatingCode(null);
     }
   };
 
+  // Nhãn hiển thị tiếng Việt tương ứng với từng kỳ báo cáo
   const periodLabels: Record<string, string> = {
     today: 'Hôm nay',
     week: 'Tuần này (7 ngày)',
@@ -132,6 +162,10 @@ export default function AdminOverviewPage() {
     all: 'Toàn thời gian',
   };
 
+  /**
+   * Tổng hợp dữ liệu thống kê hiện tại thành nhiều sheet và xuất ra tệp Excel (.xlsx).
+   * Bao gồm: Tổng quan, Doanh thu theo ngày/giờ, Top món bán chạy, Khách hàng VIP và Đánh giá món ăn.
+   */
   const handleExportExcel = async () => {
     if (!stats) return;
     const branchLabel =
@@ -141,6 +175,7 @@ export default function AdminOverviewPage() {
         ? 'Cơ sở 2 (269 Cầu Giấy)'
         : 'Toàn hệ thống';
 
+    // Sheet 1: Các chỉ số KPI tổng quan
     const sheets: ExcelSheetInput[] = [
       {
         name: 'TongQuan',
@@ -160,6 +195,7 @@ export default function AdminOverviewPage() {
       },
     ];
 
+    // Sheet 2: Chuỗi doanh thu theo ngày hoặc theo khung giờ
     if (stats.dailyRevenueTrend?.length) {
       sheets.push({
         name: 'DoanhThuTheoNgay',
@@ -171,6 +207,7 @@ export default function AdminOverviewPage() {
       });
     }
 
+    // Sheet 3: Xếp hạng các món ăn bán chạy
     if (stats.topProducts?.length) {
       sheets.push({
         name: 'TopMonBanChay',
@@ -184,6 +221,7 @@ export default function AdminOverviewPage() {
       });
     }
 
+    // Sheet 4: Danh sách khách hàng chi tiêu nhiều nhất kèm hạng thành viên
     if (stats.topCustomers?.length) {
       sheets.push({
         name: 'KhachHangVIP',
@@ -199,6 +237,7 @@ export default function AdminOverviewPage() {
       });
     }
 
+    // Sheet 5: Tổng hợp món ăn đánh giá cao và món cần cải thiện
     const reviewRows = [
       ...(stats.topRatedProducts || []).map((p: any) => ({
         'Phân loại': 'Đánh giá cao nhất',
@@ -219,6 +258,7 @@ export default function AdminOverviewPage() {
       sheets.push({ name: 'DanhGiaMonAn', rows: reviewRows });
     }
 
+    // Tạo tên file theo ngày hiện tại và kích hoạt tải xuống
     const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     await exportSheetsToXlsx(sheets, `NooNee_BaoCao_${period}_CS${selectedBranch}_${dateStamp}.xlsx`);
     setToastMessage('Đã xuất file báo cáo Excel (.xlsx) thành công!');
@@ -227,7 +267,7 @@ export default function AdminOverviewPage() {
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {/* Welcome & Title */}
+      {/* Tiêu đề trang và các nút thao tác nhanh (Xuất Excel, Thêm món, Chẩn đoán CSDL) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="text-xl sm:text-3xl font-normal text-[#181d26]">
@@ -267,7 +307,7 @@ export default function AdminOverviewPage() {
         </div>
       </div>
 
-      {/* Floating Action Toast Notification */}
+      {/* Thông báo Toast nổi khi cập nhật trạng thái đơn hoặc xuất Excel */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#181d26] text-white px-4 py-3 rounded-[8px] shadow-lg flex items-center gap-2.5 text-[13px] animate-bounce">
           <CheckCircle2 className="w-4 h-4 text-[#39bf45]" />
@@ -275,7 +315,7 @@ export default function AdminOverviewPage() {
         </div>
       )}
 
-      {/* Time Period Filter Bar (Admin: all periods; Manager: Today only) */}
+      {/* Thanh lọc kỳ báo cáo (Admin: chọn mọi kỳ; Manager: chỉ xem hôm nay) */}
       <div className="bg-white p-3 sm:p-4 rounded-[10px] border border-[#dddddd] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-[13px] font-semibold text-[#181d26]">
           <Calendar className="w-4 h-4 text-[#A30029]" />
@@ -311,7 +351,7 @@ export default function AdminOverviewPage() {
         )}
       </div>
 
-      {/* Chain Branch Breakdown Comparison (Displayed when All Branches is selected) */}
+      {/* So sánh doanh thu & đơn hàng theo từng chi nhánh (chỉ hiển thị khi đang chọn Toàn hệ thống) */}
       {selectedBranch === 'all' && stats?.branchBreakdown && (
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
@@ -321,7 +361,7 @@ export default function AdminOverviewPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Branch 1 Card */}
+            {/* Thẻ thống kê Cơ sở 1 */}
             <div className="p-4 bg-[#f8fafc] rounded-[8px] border border-[#dddddd] space-y-2">
               <div className="text-[13px] font-semibold text-[#181d26]">
                 Cơ sở 1: 120 Yên Lãng
@@ -342,7 +382,7 @@ export default function AdminOverviewPage() {
               </div>
             </div>
 
-            {/* Branch 2 Card */}
+            {/* Thẻ thống kê Cơ sở 2 */}
             <div className="p-4 bg-[#f8fafc] rounded-[8px] border border-[#dddddd] space-y-2">
               <div className="text-[13px] font-semibold text-[#181d26]">
                 Cơ sở 2: 269 Cầu Giấy
@@ -366,9 +406,9 @@ export default function AdminOverviewPage() {
         </div>
       )}
 
-      {/* Metric Cards Grid (2-cols on mobile, 4-cols on lg) */}
+      {/* Lưới thẻ chỉ số KPI (2 cột trên mobile, 4 cột trên màn hình lớn) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
-        {/* Total Revenue */}
+        {/* Thẻ KPI: Tổng doanh thu */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Doanh thu ({periodLabels[period]})</span>
@@ -385,7 +425,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Total Orders */}
+        {/* Thẻ KPI: Tổng số đơn hàng */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Tổng đơn ({periodLabels[period]})</span>
@@ -401,7 +441,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Average Order Value (AOV) */}
+        {/* Thẻ KPI: Giá trị trung bình mỗi đơn (AOV) */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>TB / Đơn (AOV)</span>
@@ -417,7 +457,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Live Active Orders */}
+        {/* Thẻ KPI: Số đơn đang xử lý hoặc đang giao */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Đang xử lý / Giao</span>
@@ -433,7 +473,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Total Dishes Sold */}
+        {/* Thẻ KPI: Tổng số phần ăn đã bán */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Số phần ăn đã bán</span>
@@ -449,7 +489,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Total Registered Customers */}
+        {/* Thẻ KPI: Tổng số khách hàng thành viên */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Khách hàng thành viên</span>
@@ -465,7 +505,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Average Rating */}
+        {/* Thẻ KPI: Điểm đánh giá trung bình */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Điểm đánh giá TB</span>
@@ -482,7 +522,7 @@ export default function AdminOverviewPage() {
           </span>
         </div>
 
-        {/* Review Health (5 star vs <=3 star) */}
+        {/* Thẻ KPI: Đánh giá cần chú ý (<=3 sao so với 5 sao) */}
         <div className="bg-white p-4 sm:p-6 rounded-[10px] border border-[#dddddd] hover:border-[#fecdd3] hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between text-[12px] sm:text-[13px] text-[#9297a0] font-medium">
             <span>Đánh giá cần chú ý</span>
@@ -691,7 +731,7 @@ export default function AdminOverviewPage() {
 
       {/* ── KHÁCH HÀNG ĐẶT NHIỀU NHẤT + THANH TOÁN & MÓN BÁN CHẬM ─────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Top Customers VIP */}
+        {/* Danh sách khách hàng VIP chi tiêu cao nhất */}
         <div className="lg:col-span-7 bg-white rounded-[10px] border border-[#dddddd] p-4 sm:p-6 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
             <div className="flex items-center gap-2">
@@ -761,7 +801,7 @@ export default function AdminOverviewPage() {
           )}
         </div>
 
-        {/* Payment Method Breakdown + Slow-moving Dishes */}
+        {/* Tỷ lệ phương thức thanh toán + Nhóm món bán chậm */}
         <div className="lg:col-span-5 space-y-6">
           <div className="bg-white rounded-[10px] border border-[#dddddd] p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center gap-2 pb-2.5 border-b border-[#dddddd]">
@@ -833,7 +873,7 @@ export default function AdminOverviewPage() {
 
       {/* ── MÓN ĐÁNH GIÁ CAO NHẤT vs MÓN ĐÁNH GIÁ THẤP NHẤT ───────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Highest Rated Products */}
+        {/* Danh sách món ăn được đánh giá cao nhất */}
         <div className="bg-white rounded-[10px] border border-[#dddddd] p-4 sm:p-6 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
             <div className="flex items-center gap-2">
@@ -883,7 +923,7 @@ export default function AdminOverviewPage() {
           )}
         </div>
 
-        {/* Lowest Rated Products */}
+        {/* Danh sách món ăn bị đánh giá thấp cần bếp lưu ý cải thiện */}
         <div className="bg-white rounded-[10px] border border-[#dddddd] p-4 sm:p-6 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
             <div className="flex items-center gap-2">
@@ -1038,7 +1078,7 @@ export default function AdminOverviewPage() {
         </div>
       </div>
 
-      {/* Recent Orders Table */}
+      {/* Bảng đơn hàng mới nhất kèm thao tác cập nhật trạng thái nhanh */}
       <div className="bg-white rounded-[10px] border border-[#dddddd] p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#dddddd]">
           <h2 className="text-[15px] sm:text-[16px] font-medium text-[#181d26]">Đơn hàng mới nhất</h2>

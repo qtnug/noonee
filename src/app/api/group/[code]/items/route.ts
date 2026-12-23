@@ -1,3 +1,7 @@
+/**
+ * Route handler cho API cập nhật món ăn của thành viên trong phòng đặt đơn nhóm (Group Order).
+ * Hỗ trợ các thao tác: thêm món (`add`), xóa món (`remove`) và đổi số lượng (`update_qty`).
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getGroupOrderByCode, updateGroupMemberItem, getProducts, isDatabaseError } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
@@ -7,8 +11,15 @@ import { parseGroupItemQuantity } from '@/lib/groupOrder';
 import { sanitizeText } from '@/lib/security';
 import { normalizeBranchId } from '@/lib/cartUtils';
 
+// Luôn xử lý động trên server để kiểm tra quyền và tồn kho theo thời gian thực
 export const dynamic = 'force-dynamic';
 
+/**
+ * Xử lý yêu cầu POST `/api/group/[code]/items`:
+ * - Yêu cầu người dùng đã đăng nhập (`resolveLiveUser`) và phải là thành viên của nhóm.
+ * - Với thao tác `add`, luôn tra cứu lại món từ DB để chống giả mạo giá, kiểm tra trạng thái phục vụ
+ *   và đảm bảo món thuộc đúng chi nhánh của phòng nhóm.
+ */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> }
@@ -22,6 +33,7 @@ export async function POST(
       );
     }
 
+    // Giới hạn tần suất cập nhật món (60 lượt/phút theo IP)
     const ip = getClientIp(request);
     const rateCheck = checkRateLimit(`group-item:${ip}`, 60, 60000);
     if (!rateCheck.allowed) {
@@ -31,6 +43,7 @@ export async function POST(
       );
     }
 
+    // Xác thực tài khoản đang hoạt động từ token/cookie và DB
     let authUser;
     try {
       authUser = await resolveLiveUser(request);
@@ -41,6 +54,7 @@ export async function POST(
       throw authErr;
     }
 
+    // Đọc dữ liệu JSON đầu vào
     let body: any;
     try {
       body = await request.json();
@@ -54,6 +68,7 @@ export async function POST(
       return NextResponse.json({ success: false, message: 'Không tìm thấy nhóm đặt đơn này' }, { status: 404 });
     }
 
+    // Kiểm tra người gửi phải là thành viên thuộc nhóm và không giả mạo requesterMemberId
     const requester = group.members.find((m) => m.userId === authUser.id);
     if (!requester || (requesterMemberId && requesterMemberId !== requester.id)) {
       return NextResponse.json({ success: false, message: 'Không có quyền sửa đơn nhóm' }, { status: 403 });
@@ -66,6 +81,7 @@ export async function POST(
       );
     }
 
+    // Chỉ chấp nhận 3 hành động hợp lệ trên danh sách món của thành viên
     if (!['add', 'remove', 'update_qty'].includes(action)) {
       return NextResponse.json(
         { success: false, message: 'Hành động không hợp lệ' },
@@ -75,7 +91,7 @@ export async function POST(
 
     const itemPayload: any = item && typeof item === 'object' ? { ...item } : {};
 
-    // Validate genuine price, availability, and room branch consistency
+    // Kiểm tra giá gốc từ DB, trạng thái còn phục vụ và tính nhất quán chi nhánh của phòng nhóm
     if (action === 'add') {
       if (!itemPayload.productId) {
         return NextResponse.json({ success: false, message: 'Thiếu thông tin món ăn' }, { status: 400 });
@@ -96,6 +112,7 @@ export async function POST(
         );
       }
 
+      // Chặn thêm món thuộc chi nhánh khác với chi nhánh mà phòng nhóm đang đặt
       const groupBranchId = normalizeBranchId(group.branchId);
       if (
         genuineProd.branchId !== null &&
@@ -108,6 +125,7 @@ export async function POST(
         );
       }
 
+      // Kiểm tra số lượng hợp lệ và tính lại đơn giá chuẩn + topping từ dữ liệu gốc
       const qtyCheck = parseGroupItemQuantity('add', itemPayload.quantity);
       if (!qtyCheck.ok) {
         return NextResponse.json({ success: false, message: qtyCheck.message }, { status: 400 });
@@ -119,6 +137,7 @@ export async function POST(
       itemPayload.quantity = qtyCheck.quantity;
       itemPayload.note = itemPayload.note ? sanitizeText(String(itemPayload.note), 150) : '';
     }
+    // Kiểm tra ràng buộc số lượng khi cập nhật số lượng món đã có
     if (action === 'update_qty') {
       const qtyCheck = parseGroupItemQuantity('update_qty', itemPayload.quantity);
       if (!qtyCheck.ok) {
@@ -127,6 +146,7 @@ export async function POST(
       itemPayload.quantity = qtyCheck.quantity;
     }
 
+    // Ghi thay đổi món vào phòng nhóm trong SQL Server (hàm DB sẽ kiểm tra thêm quyền thao tác trên memberId)
     const result = await updateGroupMemberItem(code, String(memberId), action, itemPayload, requester.id);
     if (!result.success) {
       const status = result.notFound ? 404 : result.status || 400;

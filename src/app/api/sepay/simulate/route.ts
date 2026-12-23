@@ -1,10 +1,19 @@
+/**
+ * API Route giả lập xác nhận thanh toán VietQR (chỉ dùng cho môi trường dev/sandbox).
+ * Thuộc tính năng Thanh toán SePay của NooNee Food.
+ * - POST: Đánh dấu một đơn hàng chưa thanh toán thành đã thanh toán (`Paid`) khi cờ giả lập được bật.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { markOrderPaid, getOrderByCode, isDatabaseError } from '@/lib/db';
 import { isPaymentSimulationEnabled } from '@/lib/sepay';
 
+/**
+ * POST /api/sepay/simulate
+ * Giả lập webhook thanh toán thành công từ SePay trong môi trường phát triển nội bộ.
+ */
 export async function POST(request: NextRequest) {
   try {
-    // Allow payment simulation only in non-production when NEXT_PUBLIC_ENABLE_PAYMENT_SIMULATION=true
+    // Chỉ cho phép giả lập thanh toán ở môi trường non-production khi NEXT_PUBLIC_ENABLE_PAYMENT_SIMULATION=true
     if (!isPaymentSimulationEnabled()) {
       return NextResponse.json(
         {
@@ -28,6 +37,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Thiếu mã đơn hàng' }, { status: 400 });
     }
 
+    // Kiểm tra sự tồn tại và trạng thái hiện tại của đơn hàng trước khi đánh dấu đã thanh toán
     const order = await getOrderByCode(String(orderCode));
     if (!order) {
       return NextResponse.json({ success: false, message: 'Đơn hàng không tồn tại' }, { status: 404 });
@@ -46,6 +56,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Cập nhật trạng thái thanh toán một cách nguyên tử (atomic) và xử lý trường hợp cạnh tranh trạng thái
     const updated = await markOrderPaid(order.orderCode);
     if (!updated) {
       const latest = await getOrderByCode(order.orderCode);

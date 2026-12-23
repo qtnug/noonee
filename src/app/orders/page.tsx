@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Danh sách & Tra cứu Đơn hàng (`/orders`) của NooNee Food.
+ * Chức năng:
+ * - Với người dùng đã đăng nhập: tải toàn bộ lịch sử đơn hàng của tài khoản, lọc nhanh theo mã đơn/tên/SĐT, tìm đích danh mã đơn và phân trang (5 đơn/trang).
+ * - Với khách chưa đăng nhập: hiển thị lời nhắc đăng nhập hoặc cho phép nhập mã đơn để chuyển hướng qua trang đăng nhập tới chi tiết đơn.
+ */
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -15,6 +22,9 @@ import { useAuth } from '@/context/AuthContext';
 import { Order } from '@/types';
 import { formatVND, formatDate } from '@/lib/utils';
 
+/**
+ * Component trang tra cứu và quản lý danh sách đơn hàng của khách hàng.
+ */
 export default function OrdersLookupPage() {
   const router = useRouter();
   const { user } = useAuth();
@@ -24,6 +34,7 @@ export default function OrdersLookupPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const ORDERS_PER_PAGE = 5;
 
+  // Tải danh sách đơn hàng thuộc về tài khoản đang đăng nhập
   useEffect(() => {
     async function loadOrders() {
       if (!user) {
@@ -34,7 +45,7 @@ export default function OrdersLookupPage() {
 
       setLoading(true);
       try {
-        // Only load orders of the current user!
+        // Chỉ tải các đơn hàng của đúng người dùng hiện tại
         const res = await fetch(`/api/orders?userId=${user.id}`);
         const data = await res.json();
         if (data.success) {
@@ -49,6 +60,11 @@ export default function OrdersLookupPage() {
     loadOrders();
   }, [user]);
 
+  /**
+   * Xử lý tìm kiếm thủ công theo mã đơn hàng:
+   * - Nếu chưa đăng nhập: chuyển hướng sang `/login` kèm đường dẫn quay lại `/orders/<mã đơn>`.
+   * - Nếu đã đăng nhập: gọi API `/api/orders/<mã đơn>` để tra cứu chính xác đơn hàng đó.
+   */
   const handleManualSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
@@ -61,7 +77,7 @@ export default function OrdersLookupPage() {
 
     setLoading(true);
     try {
-      // If user enters specific code, search that order
+      // Nếu người dùng nhập mã đơn cụ thể thì truy vấn trực tiếp đơn hàng đó
       const res = await fetch(`/api/orders/${q}`);
       const data = await res.json();
       if (data.success && data.data) {
@@ -76,6 +92,7 @@ export default function OrdersLookupPage() {
     }
   };
 
+  // Lọc danh sách đơn hàng phía client theo mã đơn, số điện thoại hoặc tên người nhận
   const filteredOrders = orders.filter((o) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
@@ -86,6 +103,9 @@ export default function OrdersLookupPage() {
     );
   });
 
+  /**
+   * Trả về nhãn (badge) trạng thái đơn hàng tương ứng với mã trạng thái từ hệ thống.
+   */
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'Pending':
@@ -106,7 +126,7 @@ export default function OrdersLookupPage() {
   return (
     <div className="bg-[#FFFAF0] min-h-screen py-6 sm:py-10 pb-20 md:pb-10">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Header */}
+        {/* Phần tiêu đề trang */}
         <div className="space-y-2 text-center max-w-xl mx-auto">
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0f172a]">Đơn hàng của bạn</h1>
           {!user && (
@@ -115,7 +135,7 @@ export default function OrdersLookupPage() {
             </p>
           )}
 
-          {/* Search input for logged in users */}
+          {/* Ô tìm kiếm đơn hàng dành cho người dùng đã đăng nhập */}
           {user && (
             <form onSubmit={handleManualSearch} className="pt-4">
               <div className="relative max-w-md mx-auto flex gap-2">
@@ -143,7 +163,7 @@ export default function OrdersLookupPage() {
           )}
         </div>
 
-        {/* Not Logged In Banner with Guest Order Lookup */}
+        {/* Khối thông báo chưa đăng nhập kèm ô tra cứu nhanh mã đơn cho khách */}
         {!user && (
           <div className="p-8 bg-white border border-[#dddddd] rounded-[12px] text-center space-y-5 max-w-lg mx-auto shadow-xs">
             <div className="w-14 h-14 rounded-full bg-[#fff1f2] text-[#A30029] flex items-center justify-center mx-auto border border-[#fecdd3]">
@@ -185,7 +205,7 @@ export default function OrdersLookupPage() {
           </div>
         )}
 
-        {/* Orders List */}
+        {/* Danh sách đơn hàng / trạng thái đang tải / trạng thái trống */}
         {loading ? (
           <div className="text-center py-16 text-[#9297a0] text-[14px]">Đang tải dữ liệu đơn hàng...</div>
         ) : filteredOrders.length === 0 ? (
@@ -262,7 +282,7 @@ export default function OrdersLookupPage() {
                 ))}
             </div>
 
-            {/* Pagination Controls */}
+            {/* Thanh điều hướng phân trang danh sách đơn hàng */}
             {Math.ceil(filteredOrders.length / ORDERS_PER_PAGE) > 1 && (
               <div className="pt-6 pb-2 flex items-center justify-center border-t border-[#dddddd]">
                 <div className="flex items-center gap-1.5 flex-wrap justify-center">

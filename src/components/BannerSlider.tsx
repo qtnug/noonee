@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Tệp: BannerSlider.tsx
+ * Mục đích: Hiển thị băng chuyền (marquee) tự động cuộn ngang các món ăn bán chạy thực tế
+ * của NooNee Food dựa trên số lượt đã bán (`soldCount > 0`).
+ * Tính năng: Trang chủ / Trưng bày món ăn bán chạy (Best Sellers Conveyor).
+ */
+
 import React from 'react';
 import Link from 'next/link';
 import {
@@ -9,6 +16,9 @@ import {
   CiCircleChevRight,
 } from 'react-icons/ci';
 
+/**
+ * Cấu trúc dữ liệu cho mỗi món ăn hiển thị trên băng chuyền bán chạy.
+ */
 export interface ProductItem {
   id: number | string;
   name: string;
@@ -22,18 +32,25 @@ export interface ProductItem {
   description?: string;
 }
 
+/**
+ * Props đầu vào của component BannerSlider.
+ */
 interface BannerSliderProps {
   bestSellers?: ProductItem[];
 }
 
+/**
+ * Component hiển thị khu vực "Món Ăn Bán Chạy" dạng băng chuyền cuộn vô tận.
+ * Tự động ẩn toàn bộ section nếu không có món nào phát sinh lượt mua thực tế.
+ */
 export default function BannerSlider({ bestSellers }: BannerSliderProps) {
-  // Chỉ lấy các món có dữ liệu mua thật (không chèn món giả định)
+  // Chỉ lấy các món có dữ liệu mua thật (soldCount > 0, không chèn món giả định)
   const realItems: ProductItem[] = React.useMemo(() => {
     if (!bestSellers || bestSellers.length === 0) return [];
     return bestSellers.filter((item) => (item.soldCount ?? 0) > 0);
   }, [bestSellers]);
 
-  // Lặp chính các món bán chạy thật đủ độ rộng màn hình để cuộn băng mượt liên tục (-50%)
+  // Lặp chính các món bán chạy thật đủ độ rộng màn hình (tối thiểu 8 phần tử mỗi nửa) để cuộn băng mượt liên tục (-50%)
   const conveyorItems = React.useMemo(() => {
     if (realItems.length === 0) return [];
     const half: ProductItem[] = [];
@@ -43,17 +60,18 @@ export default function BannerSlider({ bestSellers }: BannerSliderProps) {
     return [...half, ...half];
   }, [realItems]);
 
+  // Không render section nếu chưa có dữ liệu món bán chạy thực tế
   if (realItems.length === 0) {
     return null;
   }
 
   return (
     <section className="w-full bg-[#0a0a0d] relative overflow-hidden select-none border-y border-white/5 py-10 sm:py-12">
-      {/* Ambient background glows */}
+      {/* Hiệu ứng quầng sáng trang trí ở nền */}
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-red-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
-      {/* Header Container */}
+      {/* Phần tiêu đề khu vực và nút điều hướng tới trang bảng xếp hạng */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 mb-6 sm:mb-8">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-white/10">
           <div>
@@ -75,13 +93,15 @@ export default function BannerSlider({ bestSellers }: BannerSliderProps) {
         </div>
       </div>
 
-      {/* Conveyor Belt Marquee Ribbon */}
+      {/* Dải băng chuyền cuộn ngang danh sách món bán chạy */}
       <div className="relative w-full overflow-hidden">
+        {/* Lớp gradient làm mờ hai mép trái/phải của băng chuyền */}
         <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-16 sm:w-32 bg-gradient-to-r from-[#0a0a0d] to-transparent z-20" />
         <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-16 sm:w-32 bg-gradient-to-l from-[#0a0a0d] to-transparent z-20" />
 
         <div className="animate-food-conveyor py-2 px-4">
           {conveyorItems.map((item, idx) => {
+            // Chuẩn hóa đường dẫn ảnh, URL chi tiết món và định dạng giá tiền VNĐ
             const imgSrc = item.image || item.imageUrl || '';
             const targetUrl = item.slug ? `/product/${item.slug}` : `/menu`;
             const formattedPrice =
@@ -95,6 +115,7 @@ export default function BannerSlider({ bestSellers }: BannerSliderProps) {
                 className="w-[270px] sm:w-[290px] shrink-0 mr-4 sm:mr-5"
               >
                 <div className="bg-zinc-900/90 hover:bg-zinc-800/90 border border-zinc-800/80 hover:border-red-500/40 rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.5)] group h-full">
+                  {/* Khung ảnh món ăn kèm huy hiệu số lượng đã bán và điểm đánh giá */}
                   <Link
                     href={targetUrl}
                     className="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 block"
@@ -129,6 +150,7 @@ export default function BannerSlider({ bestSellers }: BannerSliderProps) {
                     </div>
                   </Link>
 
+                  {/* Thông tin danh mục, tên món, mô tả ngắn, giá và nút đặt món */}
                   <div className="space-y-1.5 flex-1 flex flex-col justify-between">
                     <div>
                       {item.categoryName && (

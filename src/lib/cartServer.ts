@@ -1,3 +1,10 @@
+/**
+ * Tầng dịch vụ giỏ hàng phía máy chủ (Server-side Cart Service) kết nối với dữ liệu sản phẩm SQL Server
+ * cho tính năng đồng bộ giỏ hàng (`/api/cart`, `/api/cart/merge`) của NooNee Food.
+ * Chức năng chính:
+ * - Lấy danh sách sản phẩm đã cache từ DB để làm chuẩn đối chiếu khi làm sạch dữ liệu giỏ hàng từ client.
+ * - Phục hồi (hydrate) dữ liệu `StoredCartItem[]` lưu trong DB thành `CartItem[]` đầy đủ cho frontend.
+ */
 import type { CartItem } from '@/types';
 import { getAllProductsCached, StoredCartItem } from '@/lib/db';
 import {

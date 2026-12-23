@@ -1,12 +1,19 @@
+/**
+ * Nghiệp vụ kiểm tra, áp dụng và sinh mã giảm giá (Coupon/Voucher) cho NooNee Food.
+ * Bao gồm parse ngày hết hạn theo múi giờ Việt Nam (UTC+7), sinh mã ngẫu nhiên an toàn,
+ * kiểm tra điều kiện hạng thành viên, phương thức thanh toán, nhóm món và tính số tiền giảm.
+ */
 import type { Coupon } from '../types/index.ts';
 import { formatVND } from './utils.ts';
 import type { MembershipTierName } from './membership.ts';
 
+// Độ lệch múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7) tính bằng mili-giây
 const VN_TZ_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 /**
- * Parse YYYY-MM-DD or DD/MM/YYYY into Asia/Ho_Chi_Minh (UTC+7) end-of-day epoch ms (23:59:59.999+07:00).
- * Validates calendar dates strictly (rejects rollovers like 31/02/2026) and returns null on invalid input.
+ * Chuyển chuỗi ngày dạng YYYY-MM-DD hoặc DD/MM/YYYY thành mốc thời gian cuối ngày
+ * theo múi giờ Asia/Ho_Chi_Minh (UTC+7, tức 23:59:59.999+07:00) tính bằng epoch ms.
+ * Kiểm tra chặt chẽ ngày lịch hợp lệ (từ chối ngày tràn như 31/02/2026) và trả về null nếu sai định dạng.
  */
 export function parseCouponExpiryEndOfDayMs(expiryDate?: string | null): number | null {
   if (!expiryDate || typeof expiryDate !== 'string') return null;
@@ -46,6 +53,7 @@ export function parseCouponExpiryEndOfDayMs(expiryDate?: string | null): number 
     return null;
   }
 
+  // Đối chiếu lại UTC để phát hiện ngày không tồn tại trên lịch (vd: 31/02 tự tràn sang tháng 3)
   const check = new Date(Date.UTC(year, month - 1, day));
   if (
     check.getUTCFullYear() !== year ||
@@ -55,13 +63,18 @@ export function parseCouponExpiryEndOfDayMs(expiryDate?: string | null): number 
     return null;
   }
 
+  // Quy đổi 23:59:59.999 UTC về cuối ngày theo giờ Việt Nam (UTC+7)
   return Date.UTC(year, month - 1, day, 23, 59, 59, 999) - VN_TZ_OFFSET_MS;
 }
 
-// Helper to generate non-guessable random coupon codes
+/**
+ * Hàm tiện ích sinh mã giảm giá ngẫu nhiên khó đoán (tránh ký tự dễ nhầm như 0, O, 1, I).
+ * @param prefix Tiền tố mã giảm giá (mặc định: 'NOONEE')
+ */
 export function generateRandomCouponCode(prefix: string = 'NOONEE'): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let rand = '';
+  // Ưu tiên Web Crypto API (an toàn mật mã) nếu môi trường hỗ trợ
   if (typeof globalThis.crypto?.getRandomValues === 'function') {
     const bytes = new Uint8Array(6);
     globalThis.crypto.getRandomValues(bytes);
@@ -70,12 +83,14 @@ export function generateRandomCouponCode(prefix: string = 'NOONEE'): string {
     }
     return `${prefix}_${rand}`;
   }
+  // Fallback dùng Math.random nếu không có Web Crypto
   for (let i = 0; i < 6; i++) {
     rand += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return `${prefix}_${rand}`;
 }
 
+// Thứ bậc số của từng hạng thành viên để so sánh điều kiện nâng hạng / dùng voucher
 const TIER_RANK: Record<MembershipTierName, number> = {
   Bronze: 0,
   Silver: 1,
@@ -83,6 +98,7 @@ const TIER_RANK: Record<MembershipTierName, number> = {
   Diamond: 3,
 };
 
+// Tên hiển thị tiếng Việt tương ứng với từng hạng thành viên
 const TIER_VI_NAME: Record<MembershipTierName, string> = {
   Bronze: 'Đồng',
   Silver: 'Bạc',
@@ -90,6 +106,7 @@ const TIER_VI_NAME: Record<MembershipTierName, string> = {
   Diamond: 'Kim Cương',
 };
 
+/** Kết quả trả về sau khi kiểm tra tính hợp lệ của mã giảm giá */
 interface ValidateCouponResult {
   valid: boolean;
   message?: string;
@@ -97,6 +114,17 @@ interface ValidateCouponResult {
   coupon?: Coupon;
 }
 
+/**
+ * Kiểm tra toàn bộ điều kiện áp dụng mã giảm giá và tính số tiền được giảm.
+ * @param inputCode Mã giảm giá người dùng nhập
+ * @param subtotal Tổng tiền hàng tạm tính (VNĐ)
+ * @param paymentMethod Phương thức thanh toán ('Sepay' | 'COD' | ...)
+ * @param isNewUser Khách hàng mới chưa có đơn hoàn thành/đơn đầu tiên
+ * @param userTier Hạng thành viên hiện tại của người dùng
+ * @param cartItems Danh sách món trong giỏ hàng (dùng kiểm tra mã theo nhóm món)
+ * @param couponsList Danh sách mã giảm giá lấy từ cơ sở dữ liệu
+ * @param now Thời điểm kiểm tra (mặc định hiện tại, cho phép truyền vào khi test)
+ */
 export function validateCoupon(
   inputCode: string,
   subtotal: number,
@@ -107,6 +135,7 @@ export function validateCoupon(
   couponsList?: Coupon[],
   now: Date = new Date()
 ): ValidateCouponResult {
+  // Chuẩn hóa mã nhập vào và kiểm tra giá trị tạm tính hợp lệ
   const code = (inputCode || '').trim().toUpperCase();
   if (!code) {
     return { valid: false, message: 'Vui lòng nhập mã giảm giá', discountAmount: 0 };
@@ -137,7 +166,7 @@ export function validateCoupon(
     };
   }
 
-  // 1. Expiry date check (Asia/Ho_Chi_Minh UTC+7 end-of-day; fail closed on invalid format)
+  // 1. Kiểm tra ngày hết hạn (tính đến cuối ngày theo múi giờ Asia/Ho_Chi_Minh UTC+7; fail-closed nếu sai định dạng)
   if (coupon.expiryDate && coupon.expiryDate.trim() !== '') {
     const expMs = parseCouponExpiryEndOfDayMs(coupon.expiryDate);
     if (expMs === null || now.getTime() > expMs) {
@@ -149,7 +178,7 @@ export function validateCoupon(
     }
   }
 
-  // 2. Usage limit check
+  // 2. Kiểm tra giới hạn tổng số lượt sử dụng của mã
   if (coupon.usageLimit && (coupon.usedCount || 0) >= coupon.usageLimit) {
     return {
       valid: false,
@@ -158,7 +187,7 @@ export function validateCoupon(
     };
   }
 
-  // 3. Category exclusivity check
+  // 3. Kiểm tra điều kiện nhóm món áp dụng độc quyền (Cơm/Bún/Phở, Đồ uống, hoặc Best Seller)
   if (coupon.categoryExclusive && cartItems && cartItems.length > 0) {
     if (coupon.categoryExclusive === 'rice') {
       const hasRice = cartItems.some(
@@ -201,7 +230,7 @@ export function validateCoupon(
     }
   }
 
-  // 4. Tier check: Higher tiers get all lower tier vouchers
+  // 4. Kiểm tra hạng thành viên: hạng cao hơn được hưởng tất cả voucher của hạng thấp hơn
   if (coupon.minTier) {
     const requiredRank = TIER_RANK[coupon.minTier] ?? 0;
     const currentRank = userTier ? (TIER_RANK[userTier] ?? 0) : 0;
@@ -214,7 +243,7 @@ export function validateCoupon(
     }
   }
 
-  // 5. New user check
+  // 5. Kiểm tra điều kiện chỉ dành cho khách hàng mới
   if (coupon.forNewUserOnly && !isNewUser) {
     return {
       valid: false,
@@ -223,7 +252,7 @@ export function validateCoupon(
     };
   }
 
-  // 6. VietQR check
+  // 6. Kiểm tra yêu cầu thanh toán chuyển khoản VietQR (Sepay)
   if (coupon.requiresVietQR && paymentMethod !== 'Sepay') {
     return {
       valid: false,
@@ -232,7 +261,7 @@ export function validateCoupon(
     };
   }
 
-  // 7. Min order amount check
+  // 7. Kiểm tra giá trị đơn hàng tối thiểu
   if (subtotal < coupon.minOrderAmount) {
     return {
       valid: false,
@@ -241,11 +270,12 @@ export function validateCoupon(
     };
   }
 
-  // Full freeship coupons (FREESHIP or discountValue = 0): discountAmount = 0, applied against shippingFee
+  // Mã freeship toàn phần (FREESHIP hoặc discountValue <= 0): trả về discountAmount = 0 vì được trừ trực tiếp vào shippingFee
   if (coupon.couponType === 'freeship' && (coupon.code === 'FREESHIP' || coupon.discountValue <= 0)) {
     return { valid: true, discountAmount: 0, coupon };
   }
 
+  // Tính số tiền giảm theo phần trăm (có giới hạn trần maxDiscountAmount) hoặc giảm cố định, không vượt quá subtotal
   let discountAmount = 0;
   if (coupon.discountType === 'percentage') {
     const calculated = Math.round((subtotal * coupon.discountValue) / 100);

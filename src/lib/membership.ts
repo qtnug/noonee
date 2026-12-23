@@ -1,5 +1,13 @@
+/**
+ * Hệ thống phân hạng thành viên (Membership Tier) và đặc quyền khách hàng thân thiết của NooNee Food.
+ * Xác định hạng Đồng / Bạc / Vàng / Kim Cương dựa trên tổng chi tiêu tích lũy,
+ * kèm mức giảm phí vận chuyển, tiến độ thăng hạng và danh sách voucher độc quyền theo từng hạng.
+ */
+
+/** Tên định danh các hạng thành viên từ thấp đến cao */
 export type MembershipTierName = 'Bronze' | 'Silver' | 'Gold' | 'Diamond';
 
+/** Cấu trúc mô tả một voucher đặc quyền gắn theo hạng thành viên */
 interface TierVoucher {
   code: string;
   name: string;
@@ -10,6 +18,7 @@ interface TierVoucher {
   badge?: string;
 }
 
+/** Thông tin chi tiết hạng thành viên, giao diện hiển thị và tiến độ lên hạng kế tiếp */
 export interface MembershipTierInfo {
   tier: MembershipTierName;
   name: string;
@@ -20,13 +29,14 @@ export interface MembershipTierInfo {
   minSpent: number;
   nextTier: MembershipTierName | null;
   nextSpent: number;
-  progress: number; // 0 - 100%
+  progress: number; // Phần trăm tiến độ thăng hạng (0 - 100%)
   amountNeeded: number;
-  shippingDiscount: number; // in VND
+  shippingDiscount: number; // Mức giảm phí vận chuyển mặc định (tính bằng VNĐ)
   benefits: string[];
   vouchers: TierVoucher[];
 }
 
+// Danh sách voucher đặc quyền mở khóa từ Hạng Bạc trở lên
 const SILVER_VOUCHERS: TierVoucher[] = [
   {
     code: 'SILVER10',
@@ -39,6 +49,7 @@ const SILVER_VOUCHERS: TierVoucher[] = [
   },
 ];
 
+// Danh sách voucher đặc quyền mở khóa từ Hạng Vàng trở lên
 const GOLD_VOUCHERS: TierVoucher[] = [
   {
     code: 'GOLD25',
@@ -60,6 +71,7 @@ const GOLD_VOUCHERS: TierVoucher[] = [
   },
 ];
 
+// Danh sách voucher đặc quyền riêng cho Hạng Kim Cương (VIP)
 const DIAMOND_VOUCHERS: TierVoucher[] = [
   {
     code: 'DIAMOND50',
@@ -81,8 +93,10 @@ const DIAMOND_VOUCHERS: TierVoucher[] = [
   },
 ];
 
+// Định nghĩa cấu hình tĩnh cho từng hạng (chưa gồm các trường tính động như progress và amountNeeded)
 type TierSpec = Omit<MembershipTierInfo, 'progress' | 'amountNeeded'>;
 
+// Bảng ngưỡng chi tiêu, màu sắc badge và quyền lợi cộng dồn của 4 hạng thành viên
 const TIER_SPECS: TierSpec[] = [
   {
     tier: 'Bronze',
@@ -169,8 +183,13 @@ const TIER_SPECS: TierSpec[] = [
   },
 ];
 
+/**
+ * Tính toán hạng thành viên hiện tại, phần trăm tiến độ và số tiền cần chi tiêu thêm để lên hạng.
+ * @param totalSpent Tổng chi tiêu tích lũy của khách hàng (VNĐ)
+ */
 export function getMembershipTier(totalSpent: number): MembershipTierInfo {
   const spent = Math.max(0, Number(totalSpent) || 0);
+  // Tìm hạng đầu tiên có ngưỡng kế tiếp lớn hơn chi tiêu hiện tại (hoặc hạng cao nhất nếu đã đạt đỉnh)
   const spec = TIER_SPECS.find((t) => t.nextTier === null || spent < t.nextSpent) || TIER_SPECS[TIER_SPECS.length - 1];
   const progress =
     spec.nextTier === null

@@ -1,5 +1,10 @@
 'use client';
 
+/**
+ * Trang quản lý Bàn & Mã QR Tại Bàn trong cổng quản trị NooNee Food.
+ * Cho phép Admin/Quản lý tạo mới, chỉnh sửa, khóa/mở bàn, cấp lại mã QR và in phiếu QR gọi món theo từng cơ sở.
+ */
+
 import React, { useEffect, useState, useCallback } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -15,18 +20,24 @@ import { useAdminBranch } from '@/context/AdminBranchContext';
 import { useAuth } from '@/context/AuthContext';
 import type { RestaurantTable } from '@/types';
 
+/**
+ * Component trang quản trị danh sách bàn ăn và mã QR gọi món tại bàn.
+ * Hỗ trợ lọc theo cơ sở đang chọn trong AdminBranchContext và giới hạn quyền cơ sở cho vai trò Quản lý (manager).
+ */
 export default function AdminTablesPage() {
   const { adminBranch } = useAdminBranch();
   const { user } = useAuth();
+  // Kiểm tra xem tài khoản hiện tại có phải Quản lý chi nhánh không (chỉ được thao tác trên cơ sở của mình)
   const isManager = user?.role === 'manager';
 
+  // Danh sách bàn, bản đồ ảnh QR (Data URL theo ID bàn), trạng thái tải và thông báo
   const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [qrMap, setQrMap] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Create form
+  // Trạng thái biểu mẫu tạo bàn mới
   const [tableNumber, setTableNumber] = useState('');
   const [tableName, setTableName] = useState('');
   const [capacity, setCapacity] = useState(4);
@@ -35,7 +46,7 @@ export default function AdminTablesPage() {
   );
   const [saving, setSaving] = useState(false);
 
-  // Edit modal state
+  // Trạng thái hộp thoại (modal) chỉnh sửa thông tin bàn
   const [editing, setEditing] = useState<RestaurantTable | null>(null);
   const [editBranch, setEditBranch] = useState<number>(1);
   const [editNumber, setEditNumber] = useState('');
@@ -43,16 +54,19 @@ export default function AdminTablesPage() {
   const [editCap, setEditCap] = useState<number>(4);
   const [updating, setUpdating] = useState(false);
 
+  /** Hiển thị thông báo nhanh (toast) ở góc màn hình trong 3 giây */
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
   };
 
+  /** Tạo đường dẫn gọi món tại bàn kèm mã cơ sở, số bàn và token xác thực QR */
   const buildUrl = useCallback((t: RestaurantTable) => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     return `${origin}/dine-in?branch=${t.branchId}&table=${encodeURIComponent(t.tableNumber)}&token=${encodeURIComponent(t.qrToken)}`;
   }, []);
 
+  /** Tải danh sách bàn từ API theo cơ sở đang chọn và tạo ảnh mã QR (Data URL) cho từng bàn */
   const fetchTables = useCallback(async () => {
     setLoading(true);
     try {
@@ -61,6 +75,7 @@ export default function AdminTablesPage() {
       if (data.success) {
         const list: RestaurantTable[] = data.data || [];
         setTables(list);
+        // Sinh ảnh QR song song cho toàn bộ bàn để hiển thị, tải về hoặc in phiếu
         const generated: Record<number, string> = {};
         await Promise.all(
           list.map(async (t) => {
@@ -80,15 +95,18 @@ export default function AdminTablesPage() {
     }
   }, [adminBranch, buildUrl]);
 
+  // Tự động tải lại danh sách bàn khi thay đổi cơ sở hoặc hàm fetchTables thay đổi
   useEffect(() => {
     fetchTables();
   }, [fetchTables]);
 
+  // Đồng bộ cơ sở mặc định của biểu mẫu tạo bàn theo quyền Quản lý hoặc bộ lọc cơ sở hiện tại
   useEffect(() => {
     if (isManager && user?.branchId) setBranchId(user.branchId);
     else if (adminBranch !== 'all') setBranchId(Number(adminBranch));
   }, [adminBranch, isManager, user?.branchId]);
 
+  /** Xử lý gửi biểu mẫu tạo bàn mới kèm sinh mã QR ban đầu */
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -120,6 +138,7 @@ export default function AdminTablesPage() {
     }
   };
 
+  /** Mở hộp thoại chỉnh sửa và nạp thông tin hiện tại của bàn được chọn */
   const openEdit = (t: RestaurantTable) => {
     setErrorMsg(null);
     setEditing(t);
@@ -129,6 +148,7 @@ export default function AdminTablesPage() {
     setEditCap(t.capacity);
   };
 
+  /** Lưu thông tin bàn đã chỉnh sửa lên máy chủ */
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
@@ -158,6 +178,7 @@ export default function AdminTablesPage() {
     }
   };
 
+  /** Bật/tắt trạng thái hoạt động (khóa hoặc mở lại) của một bàn */
   const handleToggle = async (t: RestaurantTable) => {
     const res = await fetch(`/api/admin/tables/${t.id}`, {
       method: 'PATCH',
@@ -171,6 +192,7 @@ export default function AdminTablesPage() {
     }
   };
 
+  /** Cấp lại token QR mới cho bàn (mã QR cũ đã in sẽ bị vô hiệu hóa ngay lập tức) */
   const handleRegenQr = async (t: RestaurantTable) => {
     if (!confirm(`Tạo mã QR mới cho ${t.tableName}? Mã QR cũ đã in sẽ hết hiệu lực ngay lập tức.`)) return;
     const res = await fetch(`/api/admin/tables/${t.id}`, {
@@ -185,6 +207,7 @@ export default function AdminTablesPage() {
     }
   };
 
+  /** Xóa vĩnh viễn bàn khỏi hệ thống sau khi xác nhận */
   const handleDelete = async (t: RestaurantTable) => {
     if (!confirm(`Xóa vĩnh viễn ${t.tableName} (${t.tableNumber})?`)) return;
     const res = await fetch(`/api/admin/tables/${t.id}`, { method: 'DELETE' });
@@ -195,9 +218,11 @@ export default function AdminTablesPage() {
     }
   };
 
+  /** Mở cửa sổ in phiếu mã QR riêng cho bàn, có escape HTML để tránh lỗi/XSS khi dựng nội dung in */
   const handlePrintQr = (t: RestaurantTable) => {
     const qrSrc = qrMap[t.id];
     if (!qrSrc) return;
+    // Làm sạch các ký tự HTML đặc biệt trước khi chèn vào mẫu tài liệu in
     const escapeHtml = (s: string) =>
       s
         .replace(/&/g, '&amp;')
@@ -237,12 +262,14 @@ export default function AdminTablesPage() {
 
   return (
     <div className="space-y-6">
+      {/* Thông báo nhanh (toast) ở góc dưới bên phải */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 bg-[#181d26] text-white text-[13px] px-4 py-2.5 rounded-[8px] shadow-lg">
           {toast}
         </div>
       )}
 
+      {/* Thanh tiêu đề trang và nút làm mới danh sách bàn */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">Quản lý Bàn &amp; Mã QR Tại Bàn</h1>
@@ -260,7 +287,7 @@ export default function AdminTablesPage() {
         </button>
       </div>
 
-      {/* Add Table Form */}
+      {/* Biểu mẫu thêm bàn mới */}
       <form
         onSubmit={handleCreate}
         className="bg-white p-4 rounded-[10px] border border-[#dddddd] space-y-3"
@@ -324,7 +351,7 @@ export default function AdminTablesPage() {
         </div>
       </form>
 
-      {/* Tables Grid */}
+      {/* Lưới hiển thị danh sách bàn và mã QR tương ứng */}
       {loading ? (
         <div className="bg-white rounded-[10px] border border-[#dddddd] p-12 text-center text-[13px] text-[#9297a0]">
           Đang tải danh sách bàn...
@@ -384,6 +411,7 @@ export default function AdminTablesPage() {
                 )}
               </div>
 
+              {/* Thanh nút thao tác: in phiếu QR, tải ảnh, mở thử link, sửa, đổi QR, khóa/mở, xóa */}
               <div className="mt-4 pt-3 border-t border-[#dddddd] flex flex-wrap items-center gap-1.5 text-[12px]">
                 <button
                   type="button"
@@ -449,7 +477,7 @@ export default function AdminTablesPage() {
         </div>
       )}
 
-      {/* Edit Modal */}
+      {/* Hộp thoại chỉnh sửa thông tin bàn */}
       {editing && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
           <form

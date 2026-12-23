@@ -1,3 +1,9 @@
+/**
+ * API Route kiểm tra tình trạng kết nối các dịch vụ tích hợp (`GET /api/admin/test-apis`).
+ * Thuộc tính năng Chẩn đoán Hệ thống trong cổng Admin của NooNee Food:
+ * chỉ dành cho Tổng quản lý (Admin) để đo độ trễ và trạng thái của SQL Server, Goong Maps, Sepay VietQR, Cloudinary và Groq AI.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { checkDatabaseHealth } from '@/lib/db';
 import { getGoongApiKey } from '@/lib/goong';
@@ -6,6 +12,9 @@ import { resolveLiveAdmin, AuthError } from '@/lib/auth';
 export const dynamic = 'force-dynamic';
 export const preferredRegion = 'iad1';
 
+/**
+ * Kết quả kiểm tra trạng thái của một dịch vụ tích hợp.
+ */
 export interface ApiTestResult {
   id: string;
   name: string;
@@ -18,6 +27,7 @@ export interface ApiTestResult {
   lastTested: string;
 }
 
+/** Hàm dựng đối tượng kết quả kiểm tra kèm thời điểm kiểm tra hiện tại theo giờ Việt Nam */
 const makeResult = (
   base: Pick<ApiTestResult, 'id' | 'name' | 'category'>,
   fields: Omit<ApiTestResult, 'id' | 'name' | 'category' | 'lastTested'>
@@ -27,7 +37,9 @@ const makeResult = (
   lastTested: new Date().toLocaleTimeString('vi-VN'),
 });
 
+/** Tập hợp các hàm kiểm tra (probe) cho từng dịch vụ cốt lõi và dịch vụ bên thứ ba */
 const PROBES: Record<string, () => Promise<ApiTestResult>> = {
+  /** Kiểm tra kết nối trực tiếp tới cơ sở dữ liệu Microsoft SQL Server */
   async database() {
     const meta = { id: 'database', name: 'Microsoft SQL Server (Database)', category: 'Database' };
     const start = Date.now();
@@ -61,6 +73,7 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
     }
   },
 
+  /** Kiểm tra Goong.io Maps API; nếu thiếu khóa sẽ báo đang dùng bộ định tuyến dự phòng nội bộ */
   async goong() {
     const meta = { id: 'goong', name: 'Goong.io Maps & Distance Matrix API', category: 'Maps & Routing' };
     const apiKey = getGoongApiKey();
@@ -100,6 +113,7 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
     }
   },
 
+  /** Kiểm tra cấu hình tài khoản ngân hàng Sepay và khả năng tạo ảnh QR từ VietQR */
   async sepay() {
     const meta = { id: 'sepay', name: 'Cổng thanh toán Sepay (VietQR)', category: 'Payment Gateway' };
     const bank = (process.env.SEPAY_BANK_NAME || '').trim();
@@ -139,6 +153,7 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
     }
   },
 
+  /** Kiểm tra thông tin xác thực và khả năng truy xuất ảnh từ Cloudinary CDN */
   async cloudinary() {
     const meta = { id: 'cloudinary', name: 'Cloudinary CDN (Lưu trữ ảnh)', category: 'Media CDN' };
     const urlMatch = process.env.CLOUDINARY_URL?.match(/@([^/?#]+)/);
@@ -178,6 +193,7 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
     }
   },
 
+  /** Kiểm tra khóa API, danh sách model và trạng thái vùng (region) của Groq AI */
   async groq() {
     const meta = { id: 'groq', name: 'Groq AI (Trợ lý tư vấn món)', category: 'AI Chatbot' };
     const baseUrl = (process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').trim().replace(/\/+$/, '');
@@ -236,7 +252,11 @@ const PROBES: Record<string, () => Promise<ApiTestResult>> = {
   },
 };
 
+/**
+ * Chạy kiểm tra song song tất cả các dịch vụ hoặc một dịch vụ cụ thể theo tham số `target`.
+ */
 export async function GET(request: NextRequest) {
+  // Chỉ Tổng quản lý (Admin) mới được phép chạy chẩn đoán kết nối API hệ thống
   try {
     await resolveLiveAdmin(request);
   } catch (authErr) {

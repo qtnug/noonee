@@ -1,5 +1,13 @@
+/**
+ * Tập hợp các kiểu dữ liệu TypeScript dùng chung cho toàn bộ ứng dụng NooNee Food
+ * Bao gồm: Người dùng & phân quyền, Danh mục, Món ăn & Topping, Chi nhánh, Giỏ hàng,
+ * Đơn hàng, Bàn ăn QR, Nhật ký quản trị, Mã giảm giá, Đánh giá, Hỗ trợ và Đặt nhóm.
+ */
+
+/** Vai trò người dùng trong hệ thống phân quyền RBAC */
 export type UserRole = 'admin' | 'manager' | 'staff' | 'customer';
 
+/** Thông tin tài khoản người dùng / nhân sự */
 export interface User {
   id: number;
   username: string;
@@ -16,6 +24,7 @@ export interface User {
   createdAt?: string;
 }
 
+/** Danh mục món ăn / đồ uống */
 export interface Category {
   id: number;
   name: string;
@@ -25,12 +34,14 @@ export interface Category {
   createdAt?: string;
 }
 
+/** Tùy chọn topping đi kèm món ăn */
 export interface ProductTopping {
   id: string | number;
   name: string;
   price: number;
 }
 
+/** Thông tin một cơ sở / chi nhánh của NooNee Food */
 export interface Branch {
   id: number;
   code: string;
@@ -46,6 +57,7 @@ export interface Branch {
   isDefault?: boolean;
 }
 
+/** Thông tin chi tiết một món ăn trong thực đơn */
 export interface Product {
   id: number;
   categoryId: number;
@@ -61,10 +73,11 @@ export interface Product {
   rating: number;
   prepTime?: number;
   toppings?: ProductTopping[];
-  branchId?: number | null; // null = all branches, 1 = CS1 (120 Yên Lãng), 2 = CS2 (269 Cầu Giấy)
+  branchId?: number | null; // null = phục vụ ở tất cả cơ sở, 1 = CS1 (120 Yên Lãng), 2 = CS2 (269 Cầu Giấy)
   createdAt?: string;
 }
 
+/** Một dòng món ăn đang nằm trong giỏ hàng phía client */
 export interface CartItem {
   cartItemId: string;
   product: Product;
@@ -74,10 +87,14 @@ export interface CartItem {
   itemPrice: number;
 }
 
+/** Trạng thái xử lý đơn hàng */
 export type OrderStatus = 'Pending' | 'Processing' | 'Delivering' | 'Completed' | 'Cancelled';
+/** Trạng thái thanh toán đơn hàng */
 export type PaymentStatus = 'Unpaid' | 'Paid' | 'Failed';
+/** Phương thức thanh toán được hỗ trợ */
 export type PaymentMethod = 'Sepay' | 'COD' | 'Wallet';
 
+/** Chi tiết từng món ăn trong một đơn hàng đã tạo */
 export interface OrderItem {
   id?: number;
   orderId?: number;
@@ -91,6 +108,7 @@ export interface OrderItem {
   note?: string | null;
 }
 
+/** Thông tin đơn hàng đầy đủ (đặt online giao tận nơi hoặc ăn tại bàn) */
 export interface Order {
   id: number;
   orderCode: string;
@@ -121,6 +139,7 @@ export interface Order {
   items?: OrderItem[];
 }
 
+/** Bàn ăn tại quán hỗ trợ đặt món qua mã QR */
 export interface RestaurantTable {
   id: number;
   branchId: number;
@@ -132,6 +151,7 @@ export interface RestaurantTable {
   createdAt?: string;
 }
 
+/** Bản ghi nhật ký thao tác của quản trị viên / nhân viên */
 export interface AdminLog {
   id: number;
   adminId?: number | null;
@@ -145,6 +165,7 @@ export interface AdminLog {
   createdAt: string;
 }
 
+/** Cấu hình mã giảm giá / voucher khuyến mãi */
 export interface Coupon {
   id?: number | string;
   code: string;
@@ -158,9 +179,9 @@ export interface Coupon {
   forNewUserOnly?: boolean;
   badge?: string;
   minTier?: 'Bronze' | 'Silver' | 'Gold' | 'Diamond';
-  expiryDate?: string; // Format: YYYY-MM-DD or DD/MM/YYYY
-  usageLimit?: number; // Maximum total allowed uses
-  usedCount?: number;  // Number of times used so far
+  expiryDate?: string; // Định dạng ngày hết hạn: YYYY-MM-DD hoặc DD/MM/YYYY
+  usageLimit?: number; // Tổng số lượt sử dụng tối đa cho phép
+  usedCount?: number;  // Số lượt đã được sử dụng tính đến hiện tại
   categoryExclusive?: 'all' | 'rice' | 'drinks' | 'best_seller';
   isOneTimeUse?: boolean;
   isActive?: boolean;
@@ -169,6 +190,7 @@ export interface Coupon {
   couponType?: 'food_discount' | 'freeship';
 }
 
+/** Đánh giá sản phẩm của khách hàng */
 export interface Review {
   id: number;
   productId: number;
@@ -180,6 +202,7 @@ export interface Review {
   createdAt: string;
 }
 
+/** Tin nhắn trao đổi hỗ trợ khách hàng / khiếu nại đơn hàng */
 export interface SupportMessage {
   id: number;
   orderCode?: string | null;
@@ -192,6 +215,7 @@ export interface SupportMessage {
   createdAt: string;
 }
 
+/** Món ăn được chọn bởi một thành viên trong phiên đặt hàng nhóm */
 export interface GroupMemberItem {
   id: string;
   productId: number;
@@ -205,6 +229,7 @@ export interface GroupMemberItem {
   total?: number;
 }
 
+/** Thông tin một thành viên tham gia phòng đặt nhóm */
 export interface GroupMember {
   id: string;
   name: string;
@@ -214,6 +239,7 @@ export interface GroupMember {
   items: GroupMemberItem[];
 }
 
+/** Phiên đặt món theo nhóm (Group Order) cùng chia sẻ giỏ hàng và ưu đãi */
 export interface GroupOrder {
   id?: number;
   code: string;

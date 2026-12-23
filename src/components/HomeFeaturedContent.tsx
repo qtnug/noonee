@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Component hiển thị phần nội dung nổi bật trên trang chủ NooNee Food (HomeFeaturedContent).
+ * Kết hợp thanh trượt banner món bán chạy và lưới sản phẩm được gợi ý theo cơ sở hiện tại
+ * cũng như chủ đề thời tiết (mặc định, mưa, nắng nóng, se lạnh...).
+ */
+
 import React, { useMemo } from 'react';
 import Link from 'next/link';
 import { CiCircleChevRight } from 'react-icons/ci';
@@ -15,6 +21,11 @@ import BannerSlider from '@/components/BannerSlider';
 import ProductCard from '@/components/ProductCard';
 import ScrollReveal from '@/components/ScrollReveal';
 
+/**
+ * Hiển thị banner món bán chạy và lưới sản phẩm nổi bật/gợi ý theo thời tiết tại trang chủ.
+ * @param allProducts Toàn bộ danh sách sản phẩm lấy từ máy chủ.
+ * @param forcedTheme Chủ đề thời tiết ép buộc (dùng cho trang xem trước hoặc kiểm thử giao diện).
+ */
 export default function HomeFeaturedContent({
   allProducts,
   forcedTheme,
@@ -24,14 +35,17 @@ export default function HomeFeaturedContent({
 }) {
   const { currentBranch } = useBranch();
   const { theme } = useWeatherTheme();
+  // Ưu tiên dùng chủ đề ép buộc nếu được truyền vào, ngược lại dùng chủ đề từ context thời tiết
   const effectiveTheme = forcedTheme ?? theme;
   const meta = THEME_META[effectiveTheme];
 
+  // Lấy tối đa 8 món bán chạy nhất thuộc chi nhánh hiện tại để hiển thị ở BannerSlider và trạng thái mặc định
   const branchBestSellers = useMemo(
     () => pickWeatherRecommendedProducts(allProducts, 'default', currentBranch.id, 8),
     [allProducts, currentBranch.id]
   );
 
+  // Danh sách món hiển thị: nếu là chủ đề mặc định thì dùng top bán chạy, ngược lại lọc gợi ý theo thời tiết
   const displayedProducts = useMemo(() => {
     if (effectiveTheme === 'default') return branchBestSellers;
     return pickWeatherRecommendedProducts(allProducts, effectiveTheme, currentBranch.id, 8);
@@ -41,10 +55,12 @@ export default function HomeFeaturedContent({
 
   return (
     <>
+      {/* Khối Banner trượt giới thiệu các món bán chạy theo cơ sở */}
       <ScrollReveal animation="fade-up" duration={800} threshold={0.05}>
         <BannerSlider bestSellers={branchBestSellers} />
       </ScrollReveal>
 
+      {/* Khu vực lưới món ăn nổi bật / gợi ý theo thời tiết */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
         <ScrollReveal animation="fade-up" duration={600}>
           <div className="weather-divider flex items-center justify-between gap-4 mb-8 pb-3 border-b border-[#dddddd]">
@@ -67,6 +83,7 @@ export default function HomeFeaturedContent({
           </div>
         </ScrollReveal>
 
+        {/* Trạng thái rỗng khi chi nhánh chưa có dữ liệu món bán chạy hoặc món phù hợp thời tiết */}
         {displayedProducts.length === 0 ? (
           <div className="weather-card bg-white rounded-2xl border border-[#e6dcd2] p-10 text-center text-[#677992] text-sm">
             {isDefault
@@ -97,6 +114,7 @@ export default function HomeFeaturedContent({
           </div>
         )}
 
+        {/* Nút điều hướng tới trang thực đơn đầy đủ */}
         <ScrollReveal animation="zoom-in" delay={120} duration={600} className="mt-10 text-center">
           <Link
             href="/menu"

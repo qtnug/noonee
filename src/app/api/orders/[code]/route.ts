@@ -1,3 +1,9 @@
+/**
+ * API Route thao tác trên một đơn hàng cụ thể theo mã đơn (`code`).
+ * Thuộc tính năng Tra cứu đơn hàng, Theo dõi đơn và Quản lý/Xử lý đơn hàng của NooNee Food.
+ * - GET: Xem chi tiết đơn hàng (kiểm tra quyền sở hữu hoặc quyền chi nhánh; ẩn bớt SĐT đối với Staff).
+ * - PATCH: Hủy đơn hàng hoặc cập nhật trạng thái đơn / trạng thái thanh toán kèm ghi log thao tác quản trị.
+ */
 import { NextRequest, NextResponse } from 'next/server';
 import { getOrderByCode, updateOrderStatus, cancelOrder, logAdminAction, isDatabaseError } from '@/lib/db';
 import { resolveLiveUser, isPortalRole, AuthError } from '@/lib/auth';
@@ -6,9 +12,15 @@ import { OrderStatus, PaymentStatus } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
+/** Danh sách trạng thái xử lý đơn hàng hợp lệ */
 const VALID_STATUSES: OrderStatus[] = ['Pending', 'Processing', 'Delivering', 'Completed', 'Cancelled'];
+/** Danh sách trạng thái thanh toán hợp lệ */
 const VALID_PAYMENT_STATUSES: PaymentStatus[] = ['Unpaid', 'Paid', 'Failed'];
 
+/**
+ * GET /api/orders/[code]
+ * Lấy chi tiết đơn hàng theo mã đơn, áp dụng phân quyền theo vai trò và chi nhánh.
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: { code: string } }
@@ -29,6 +41,7 @@ export async function GET(
       return NextResponse.json({ success: false, message: 'Không tìm thấy đơn hàng' }, { status: 404 });
     }
 
+    // Phân quyền xem đơn: Admin xem mọi đơn; Manager/Staff xem đơn cùng chi nhánh; Khách chỉ xem đơn của mình
     const orderBranch = order.branchId || 1;
     const isOwnOrder = order.userId === liveUser.id;
 
@@ -73,6 +86,10 @@ export async function GET(
   }
 }
 
+/**
+ * PATCH /api/orders/[code]
+ * Cập nhật trạng thái đơn hàng, trạng thái thanh toán hoặc thực hiện hủy đơn hàng.
+ */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: { code: string } }
@@ -106,7 +123,7 @@ export async function PATCH(
       liveUser.role === 'admin' ||
       ((liveUser.role === 'manager' || liveUser.role === 'staff') && orderBranch === (liveUser.branchId || 1));
 
-    // Lock completed orders strictly before any action (cancel or status/payment edit)
+    // Khóa cứng các đơn hàng đã hoàn thành trước mọi thao tác (hủy đơn hoặc sửa trạng thái/thanh toán)
     if (existingOrder.status === 'Completed') {
       return NextResponse.json(
         { success: false, message: 'Đơn hàng đã hoàn thành, không thể chỉnh sửa trạng thái' },
@@ -114,7 +131,7 @@ export async function PATCH(
       );
     }
 
-    // Cancellation request
+    // Xử lý yêu cầu hủy đơn hàng
     if (status === 'Cancelled' || action === 'cancel') {
       if (!hasBranchAccess && existingOrder.userId !== liveUser.id) {
         return NextResponse.json({ success: false, message: 'Bạn không có quyền hủy đơn hàng này' }, { status: 403 });
@@ -144,7 +161,7 @@ export async function PATCH(
       });
     }
 
-    // Changing status (Processing, Delivering, Completed) requires Admin, Manager, or Staff of that branch
+    // Việc cập nhật trạng thái (Processing, Delivering, Completed) yêu cầu quyền Admin, Manager hoặc Staff của đúng cơ sở
     if (!isPortalRole(liveUser.role) || !hasBranchAccess) {
       return NextResponse.json(
         { success: false, message: 'Bạn không có quyền duyệt hoặc cập nhật đơn hàng của cơ sở này' },
@@ -159,7 +176,7 @@ export async function PATCH(
       );
     }
 
-    // Validate status & paymentStatus values
+    // Kiểm tra tính hợp lệ của giá trị status và paymentStatus
     if (status !== undefined && !VALID_STATUSES.includes(status)) {
       return NextResponse.json(
         { success: false, message: `Trạng thái "${status}" không hợp lệ` },
@@ -181,6 +198,7 @@ export async function PATCH(
       );
     }
 
+    // Ghi nhận nhật ký thao tác của nhân sự quản trị khi đổi trạng thái đơn hàng
     const statusChangeText = status
       ? `Đổi trạng thái: ${existingOrder.status} -> ${status}`
       : `Giữ trạng thái: ${existingOrder.status}`;

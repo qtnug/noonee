@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Trang chẩn đoán hệ thống & kiểm thử API (Admin Diagnostics) của NooNee Food.
+ * Chức năng: Theo dõi trạng thái kết nối Microsoft SQL Server, cấu hình cổng thanh toán
+ * VietQR (SePay) và cho phép admin chạy kiểm thử độ trễ/tình trạng các API theo thời gian thực.
+ */
+
 import React, { useEffect, useState } from 'react';
 import {
   CiDatabase as Database,
@@ -13,6 +19,9 @@ import {
   CiCircleCheck as ShieldCheck,
 } from 'react-icons/ci';
 
+/**
+ * Cấu trúc dữ liệu kết quả kiểm thử của một API endpoint từ `/api/admin/test-apis`.
+ */
 interface ApiTestItem {
   id: string;
   name: string;
@@ -25,15 +34,22 @@ interface ApiTestItem {
   lastTested: string;
 }
 
+/**
+ * Component trang quản trị chẩn đoán hạ tầng (Database, SePay) và kiểm thử API trực tiếp.
+ */
 export default function AdminDiagnosticsPage() {
+  // Dữ liệu kiểm tra sức khỏe tổng quan hệ thống từ `/api/health`
   const [healthData, setHealthData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  // API tests state
+  // Trạng thái danh sách kết quả kiểm thử API và cờ loading toàn bộ / từng mục
   const [apiTests, setApiTests] = useState<ApiTestItem[]>([]);
   const [testingAll, setTestingAll] = useState(false);
   const [testingItem, setTestingItem] = useState<string | null>(null);
 
+  /**
+   * Gọi `/api/health` để lấy thông tin kết nối SQL Server và trạng thái cấu hình SePay.
+   */
   const fetchHealth = async () => {
     setLoading(true);
     try {
@@ -47,6 +63,11 @@ export default function AdminDiagnosticsPage() {
     }
   };
 
+  /**
+   * Chạy kiểm thử API qua `/api/admin/test-apis`.
+   * @param target Nếu truyền ID cụ thể thì chỉ kiểm thử lại API đó và cập nhật đúng phần tử trong danh sách;
+   *               nếu bỏ trống thì chạy kiểm thử toàn bộ API.
+   */
   const runApiTests = async (target?: string) => {
     if (target) {
       setTestingItem(target);
@@ -61,6 +82,7 @@ export default function AdminDiagnosticsPage() {
 
       if (data.success && Array.isArray(data.data)) {
         if (target) {
+          // Cập nhật kết quả của API vừa test lại vào đúng vị trí trong state
           setApiTests((prev) => {
             const copy = [...prev];
             const idx = copy.findIndex((it) => it.id === target);
@@ -83,6 +105,7 @@ export default function AdminDiagnosticsPage() {
     }
   };
 
+  // Tự động kiểm tra sức khỏe hệ thống và chạy kiểm thử API khi mở trang
   useEffect(() => {
     fetchHealth();
     runApiTests();
@@ -90,7 +113,7 @@ export default function AdminDiagnosticsPage() {
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
+      {/* Phần tiêu đề trang và nút làm mới toàn bộ chẩn đoán */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-normal text-[#181d26]">
@@ -116,9 +139,9 @@ export default function AdminDiagnosticsPage() {
         </div>
       </div>
 
-      {/* Grid of Diagnostics: Database & Sepay */}
+      {/* Lưới thẻ chẩn đoán hạ tầng: Cơ sở dữ liệu & Cổng thanh toán SePay */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-        {/* 1. Database Diagnostic Card */}
+        {/* 1. Thẻ chẩn đoán kết nối Microsoft SQL Server */}
         <div className="bg-white rounded-[10px] p-4 sm:p-6 lg:p-8 border border-[#dddddd] space-y-4 sm:space-y-5 shadow-2xs">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd] gap-2">
             <div className="flex items-center gap-2.5">
@@ -202,7 +225,7 @@ export default function AdminDiagnosticsPage() {
           </div>
         </div>
 
-        {/* 2. Sepay API Diagnostic Card */}
+        {/* 2. Thẻ chẩn đoán cổng thanh toán VietQR (SePay) */}
         <div className="bg-white rounded-[10px] p-4 sm:p-6 lg:p-8 border border-[#dddddd] space-y-4 sm:space-y-5 shadow-2xs">
           <div className="flex items-center justify-between pb-3 border-b border-[#dddddd] gap-2">
             <div className="flex items-center gap-2.5">
@@ -293,7 +316,7 @@ export default function AdminDiagnosticsPage() {
         </div>
       </div>
 
-      {/* 3. Interactive Live API Testing Section */}
+      {/* 3. Khu vực kiểm thử API trực tiếp và đo độ trễ thời gian thực */}
       <div className="bg-white rounded-[10px] p-4 sm:p-6 lg:p-8 border border-[#dddddd] space-y-4 sm:space-y-6 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#dddddd]">
           <div className="flex items-center gap-2.5">
@@ -330,10 +353,11 @@ export default function AdminDiagnosticsPage() {
           </button>
         </div>
 
-        {/* API Grid */}
+        {/* Danh sách các thẻ API đang được giám sát */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
           {apiTests.map((api) => {
             const isThisTesting = testingItem === api.id;
+            // Phân ngưỡng độ trễ để tô màu: <=200ms xanh, 201-600ms vàng, >600ms đỏ
             const isFast = api.latencyMs <= 200;
             const isMedium = api.latencyMs > 200 && api.latencyMs <= 600;
 

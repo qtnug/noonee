@@ -1,5 +1,12 @@
 'use client';
 
+/**
+ * Trang Top Món Bán Chạy (/best-seller)
+ * Thuộc tính năng Khám phá Thực đơn Nổi bật & Săn Voucher Độc quyền của NooNee Food.
+ * Hiển thị danh sách món bán chạy theo chi nhánh đang chọn, bộ lọc theo nhóm món,
+ * danh sách voucher độc quyền (lưu vào localStorage) và modal xem điều kiện áp dụng.
+ */
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
@@ -18,7 +25,16 @@ import { Product } from '@/types';
 import { useBranch } from '@/context/BranchContext';
 import ProductCard from '@/components/ProductCard';
 
+/**
+ * Component trang Best Seller hiển thị bảng xếp hạng món ăn bán chạy và voucher độc quyền.
+ * Trạng thái chính:
+ * - products: danh sách món bán chạy đã lọc soldCount > 0 và sắp xếp giảm dần.
+ * - selectedCategory: bộ lọc danh mục ('all' hoặc ID nhóm món).
+ * - savedCodes: danh sách mã voucher người dùng đã bấm lưu.
+ * - conditionModalCoupon: voucher đang được mở modal xem chi tiết điều kiện.
+ */
 export default function BestSellerPage() {
+  // Lấy chi nhánh hiện tại từ BranchContext để tải dữ liệu món bán chạy tương ứng
   const { currentBranch } = useBranch();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -26,6 +42,7 @@ export default function BestSellerPage() {
   const [savedCodes, setSavedCodes] = useState<string[]>([]);
   const [conditionModalCoupon, setConditionModalCoupon] = useState<any | null>(null);
 
+  // Tải danh sách món nổi bật mỗi khi người dùng thay đổi chi nhánh
   useEffect(() => {
     let active = true;
     const fetchHotDishes = async () => {
@@ -37,6 +54,7 @@ export default function BestSellerPage() {
         );
         const data = await res.json();
         if (active && data.success && Array.isArray(data.data)) {
+          // Chỉ giữ lại các món thực sự có lượt bán (> 0) và sắp xếp từ cao xuống thấp
           const realBestSellers = data.data
             .filter((p: Product) => (p.soldCount || 0) > 0)
             .sort((a: Product, b: Product) => (b.soldCount || 0) - (a.soldCount || 0));
@@ -50,11 +68,16 @@ export default function BestSellerPage() {
     };
 
     fetchHotDishes();
+    // Hủy cập nhật state nếu component bị unmount trước khi request hoàn tất
     return () => {
       active = false;
     };
   }, [currentBranch.id]);
 
+  /**
+   * Lưu mã voucher vào state và đồng bộ vào localStorage ('noonee_saved_vouchers')
+   * để người dùng có thể sử dụng lại ở bước thanh toán.
+   */
   const handleSaveCoupon = (code: string) => {
     setSavedCodes((prev) => {
       if (prev.includes(code)) return prev;
@@ -66,6 +89,7 @@ export default function BestSellerPage() {
     });
   };
 
+  // Khôi phục danh sách mã voucher đã lưu từ localStorage khi tải trang trên trình duyệt
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -75,6 +99,7 @@ export default function BestSellerPage() {
     }
   }, []);
 
+  // Danh sách voucher độc quyền hiển thị cố định cho trang Bán Chạy
   const exclusiveCoupons = [
     {
       code: 'BEST_HOT25',
@@ -105,6 +130,7 @@ export default function BestSellerPage() {
     },
   ];
 
+  // Lọc danh sách món theo nhóm đang chọn (nhóm 1 gộp các danh mục Cơm & Món chính: 1, 4, 5)
   const filteredProducts = products.filter((p) => {
     if (selectedCategory === 'all') return true;
     if (selectedCategory === 1) return p.categoryId === 1 || p.categoryId === 4 || p.categoryId === 5;
@@ -113,7 +139,7 @@ export default function BestSellerPage() {
 
   return (
     <div className="bg-[#FFFAF0] min-h-screen pb-16">
-      {/* 1. HERO BANNER (Minimalist & Punchy) */}
+      {/* 1. Banner đầu trang giới thiệu Top Món Bán Chạy */}
       <div className="bg-gradient-to-r from-[#181d26] via-[#2c1418] to-[#181d26] text-white py-10 sm:py-12 border-b border-[#dddddd] relative overflow-hidden">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="max-w-2xl text-center lg:text-left space-y-3">
@@ -132,7 +158,7 @@ export default function BestSellerPage() {
       </div>
 
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-8">
-        {/* 2. EXCLUSIVE VOUCHERS SECTION */}
+        {/* 2. Khu vực Voucher độc quyền cho danh mục Bán Chạy */}
         <div className="bg-white rounded-[14px] border border-[#dddddd] p-5 sm:p-7 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-[#dddddd] pb-3">
             <h2 className="text-lg sm:text-xl font-bold text-[#181d26] flex items-center gap-2">
@@ -197,7 +223,7 @@ export default function BestSellerPage() {
           </div>
         </div>
 
-        {/* 3. CATEGORY FILTERS */}
+        {/* 3. Thanh lọc món theo danh mục và liên kết sang toàn bộ thực đơn */}
         <div className="flex items-center justify-between gap-3 overflow-x-auto pb-1">
           <div className="flex items-center gap-2">
             <button
@@ -254,7 +280,7 @@ export default function BestSellerPage() {
           </Link>
         </div>
 
-        {/* 4. DISHES GRID WITH RANKING BADGES */}
+        {/* 4. Lưới hiển thị tối đa 9 món bán chạy kèm huy hiệu thứ hạng */}
         {loading ? (
           <div className="py-24 text-center text-gray-400 space-y-2">
             <Loader2 className="w-8 h-8 animate-spin mx-auto text-[#A30029]" />
@@ -274,6 +300,7 @@ export default function BestSellerPage() {
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6">
             {filteredProducts.slice(0, 9).map((product, index) => {
+              // Gắn nhãn xếp hạng nổi bật cho Top 3 và các món Top Seller còn lại
               const rank = index + 1;
               const badge =
                 rank === 1
@@ -294,7 +321,7 @@ export default function BestSellerPage() {
         )}
       </div>
 
-      {/* Condition Modal Dialog */}
+      {/* Hộp thoại modal hiển thị chi tiết điều kiện áp dụng của voucher */}
       {conditionModalCoupon && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white rounded-[12px] border border-[#dddddd] shadow-2xl max-w-md w-full overflow-hidden flex flex-col animate-in zoom-in-95">

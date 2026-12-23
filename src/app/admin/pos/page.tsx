@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Trang Order tại bàn cho nhân viên (POS - Point of Sale) thuộc hệ thống NooNee Food.
+ * Cho phép nhân viên chọn bàn đang mở, tìm kiếm và chọn món ăn/topping theo chi nhánh,
+ * tạo phiếu order chuyển thẳng xuống bếp (KDS) và hỗ trợ thanh toán tiền mặt (COD) hoặc VietQR (Sepay).
+ */
+
 import React, { useEffect, useState } from 'react';
 import {
   CiSearch as Search,
@@ -12,6 +18,10 @@ import { useAdminBranch } from '@/context/AdminBranchContext';
 import { formatVND } from '@/lib/utils';
 import type { Category, Product, ProductTopping, RestaurantTable } from '@/types';
 
+/**
+ * Định nghĩa cấu trúc một dòng món ăn trong phiếu order POS.
+ * Trường `key` dùng để gộp các món trùng sản phẩm, topping và ghi chú lại với nhau.
+ */
 interface PosLine {
   key: string;
   product: Product;
@@ -20,10 +30,15 @@ interface PosLine {
   note: string;
 }
 
+/**
+ * Component trang POS dành cho nhân viên phục vụ tại bàn trong khu vực quản trị.
+ */
 export default function AdminPosPage() {
+  // Lấy chi nhánh đang chọn từ context quản trị; mặc định chi nhánh 1 nếu đang chọn 'all'
   const { adminBranch } = useAdminBranch();
   const effectiveBranch = adminBranch === 'all' ? 1 : Number(adminBranch);
 
+  // Danh sách bàn, danh mục, món ăn và bộ lọc hiển thị
   const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -31,21 +46,23 @@ export default function AdminPosPage() {
   const [activeCat, setActiveCat] = useState<number | 'all'>('all');
   const [search, setSearch] = useState('');
 
+  // Trạng thái phiếu order hiện tại và thông tin thanh toán
   const [lines, setLines] = useState<PosLine[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'Sepay'>('COD');
   const [submitting, setSubmitting] = useState(false);
 
-  // Topping modal for customizable dish
+  // Trạng thái modal chọn topping cho món ăn có tùy chọn đi kèm
   const [pickingProduct, setPickingProduct] = useState<Product | null>(null);
   const [pickedTops, setPickedTops] = useState<ProductTopping[]>([]);
   const [pickedNote, setPickedNote] = useState('');
 
-  // Active VietQR / Success modal
+  // Trạng thái modal hiển thị mã VietQR hoặc thông báo tạo đơn thành công
   const [qrOrder, setQrOrder] = useState<{ orderCode: string; totalAmount: number; tableName: string; paid: boolean } | null>(null);
   const [payCfg, setPayCfg] = useState({ bankName: '', accountNo: '', accountName: '', simulationEnabled: false });
 
+  // Tải cấu hình tài khoản ngân hàng nhận thanh toán VietQR khi khởi tạo trang
   useEffect(() => {
     fetch('/api/payment-config')
       .then((r) => r.json())
@@ -55,6 +72,7 @@ export default function AdminPosPage() {
       .catch(() => {});
   }, []);
 
+  // Tải song song danh sách bàn, danh mục và thực đơn theo chi nhánh đang chọn
   useEffect(() => {
     const load = async () => {
       const [tRes, cRes, pRes] = await Promise.all([
@@ -64,17 +82,19 @@ export default function AdminPosPage() {
       ]);
       const [tData, cData, pData] = await Promise.all([tRes.json(), cRes.json(), pRes.json()]);
       if (tData.success) {
+        // Chỉ hiển thị các bàn đang hoạt động (isActive) và giữ lại bàn đã chọn nếu còn hợp lệ
         const active: RestaurantTable[] = (tData.data || []).filter((t: RestaurantTable) => t.isActive);
         setTables(active);
         setSelectedTableId((prev) => (active.some((t) => t.id === prev) ? prev : active[0]?.id ?? null));
       }
       if (cData.success) setCategories(cData.data || []);
+      // Chỉ đưa vào POS các món ăn đang mở bán (isAvailable)
       if (pData.success) setProducts((pData.data || []).filter((p: Product) => p.isAvailable));
     };
     load();
   }, [adminBranch, effectiveBranch]);
 
-  // Poll payment status when QR modal is open
+  // Kiểm tra định kỳ trạng thái thanh toán (polling mỗi 2.5 giây) khi modal VietQR đang mở và chưa thanh toán
   useEffect(() => {
     if (!qrOrder || qrOrder.paid) return;
     const id = setInterval(async () => {
@@ -91,6 +111,9 @@ export default function AdminPosPage() {
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
 
+  /**
+   * Thêm một món ăn vào phiếu order; nếu đã có dòng trùng ID món, tập topping và ghi chú thì tăng số lượng.
+   */
   const addLine = (product: Product, toppings: ProductTopping[] = [], note = '') => {
     const topIds = toppings.map((t) => t.id).sort().join(',');
     const key = `${product.id}|${topIds}|${note.trim().toLowerCase()}`;
@@ -105,6 +128,9 @@ export default function AdminPosPage() {
     });
   };
 
+  /**
+   * Xử lý khi nhân viên bấm vào một món: mở modal chọn topping nếu món có topping, ngược lại thêm thẳng vào phiếu.
+   */
   const handleDishClick = (p: Product) => {
     if (p.toppings && p.toppings.length > 0) {
       setPickingProduct(p);
@@ -115,11 +141,16 @@ export default function AdminPosPage() {
     }
   };
 
+  // Tính đơn giá một phần (giá gốc món ăn + tổng giá các topping đã chọn)
   const unitPrice = (l: PosLine) =>
     l.product.price + l.selectedToppings.reduce((s, t) => s + (Number(t.price) || 0), 0);
 
+  // Tổng tiền của toàn bộ phiếu order
   const total = lines.reduce((s, l) => s + unitPrice(l) * l.quantity, 0);
 
+  /**
+   * Gửi đơn hàng tại bàn lên API `/api/dine-in/orders` để chuyển xuống bếp (KDS) và mở modal thanh toán/xác nhận.
+   */
   const handleSubmit = async () => {
     if (!selectedTable || lines.length === 0) return;
     setSubmitting(true);
@@ -146,9 +177,11 @@ export default function AdminPosPage() {
       const data = await res.json();
       if (data.success) {
         const ord = data.data;
+        // Làm mới phiếu sau khi lên đơn thành công
         setLines([]);
         setNotes('');
         setCustomerName('');
+        // Nếu thanh toán Sepay thì hiển thị QR chờ quét, nếu COD thì báo hoàn tất ngay
         if (paymentMethod === 'Sepay') {
           setQrOrder({
             orderCode: ord.orderCode,
@@ -172,6 +205,7 @@ export default function AdminPosPage() {
     }
   };
 
+  // Lọc danh sách món ăn hiển thị theo chi nhánh của bàn đang chọn, danh mục và từ khóa tìm kiếm
   const visibleProducts = products.filter((p) => {
     if (selectedTable && p.branchId !== null && p.branchId !== undefined && Number(p.branchId) !== selectedTable.branchId) {
       return false;
@@ -183,7 +217,7 @@ export default function AdminPosPage() {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Left: Table & Menu Picker */}
+      {/* Cột trái: Chọn bàn phục vụ và thực đơn món ăn */}
       <div className="lg:col-span-8 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -201,7 +235,7 @@ export default function AdminPosPage() {
           </div>
         </div>
 
-        {/* Active Tables Strip */}
+        {/* Danh sách các bàn đang mở phục vụ */}
         <div className="bg-white p-3 rounded-[10px] border border-[#dddddd] space-y-2">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9297a0]">Chọn bàn phục vụ</div>
           {tables.length === 0 ? (
@@ -226,7 +260,7 @@ export default function AdminPosPage() {
           )}
         </div>
 
-        {/* Category Pills */}
+        {/* Thanh lọc theo danh mục món ăn */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           <button
             type="button"
@@ -251,7 +285,7 @@ export default function AdminPosPage() {
           ))}
         </div>
 
-        {/* Dish Grid */}
+        {/* Lưới thẻ món ăn có thể bấm để thêm vào phiếu */}
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
           {visibleProducts.map((p) => (
             <button
@@ -276,7 +310,7 @@ export default function AdminPosPage() {
         </div>
       </div>
 
-      {/* Right: Order Ticket */}
+      {/* Cột phải: Phiếu order tại bàn và thanh toán */}
       <div className="lg:col-span-4 bg-white border border-[#dddddd] rounded-[10px] p-4 space-y-4 sticky top-6">
         <div className="border-b border-[#dddddd] pb-3 flex items-center justify-between">
           <div>
@@ -397,7 +431,7 @@ export default function AdminPosPage() {
         </button>
       </div>
 
-      {/* Topping Modal */}
+      {/* Modal chọn topping và ghi chú cho món ăn */}
       {pickingProduct && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
           <div className="bg-white rounded-[12px] border border-[#dddddd] max-w-md w-full p-5 space-y-4">
@@ -450,7 +484,7 @@ export default function AdminPosPage() {
         </div>
       )}
 
-      {/* VietQR / Order Created Modal */}
+      {/* Modal hiển thị mã VietQR hoặc xác nhận đã tạo đơn thành công */}
       {qrOrder && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-[12px] border border-[#dddddd] max-w-md w-full p-5 space-y-4">

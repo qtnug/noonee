@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * Trang Liên hệ & Hỗ trợ đơn hàng trực tuyến (/contact) của NooNee Food.
+ * Cung cấp thông tin liên hệ các cơ sở nhà hàng và khung chat CSKH theo từng mã đơn hàng,
+ * hỗ trợ chọn đơn của người dùng, tự nhập mã đơn và đánh dấu khiếu nại.
+ */
+
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -21,6 +27,7 @@ import { useAuth } from '@/context/AuthContext';
 import { SupportMessage, Order } from '@/types';
 import { formatDate, formatVND } from '@/lib/utils';
 
+// Bảng ánh xạ trạng thái đơn hàng từ hệ thống sang nhãn tiếng Việt hiển thị trong dropdown
 const STATUS_LABELS: Record<string, string> = {
   Pending: 'Chờ xác nhận',
   Processing: 'Đang chế biến',
@@ -29,6 +36,9 @@ const STATUS_LABELS: Record<string, string> = {
   Cancelled: 'Đã hủy',
 };
 
+/**
+ * Kiểu dữ liệu cho mỗi lựa chọn mã đơn hàng trong thanh dropdown hỗ trợ.
+ */
 interface DropdownItem {
   code: string;
   label: string;
@@ -36,19 +46,25 @@ interface DropdownItem {
   isUserOrder?: boolean;
 }
 
+/**
+ * Nội dung chính của trang hỗ trợ & chat CSKH theo mã đơn hàng.
+ * Đọc `orderCode` từ URL (nếu có), đồng bộ danh sách đơn của tài khoản đăng nhập
+ * và thực hiện polling tin nhắn hỗ trợ theo thời gian thực.
+ */
 function ContactChatContent() {
   const { user, getAuthHeader } = useAuth();
   const searchParams = useSearchParams();
+  // Chuẩn hóa mã đơn từ query URL bằng cách loại bỏ khoảng trắng và tiền tố '#'
   const urlOrderCode = (searchParams.get('orderCode') || '').trim().replace(/^#+/, '');
 
-  // Order Code State
+  // Trạng thái quản lý mã đơn hàng đang chọn và modal tự nhập mã
   const [orderCode, setOrderCode] = useState<string>(urlOrderCode);
   const [userOrders, setUserOrders] = useState<Order[]>([]);
   const [customCodeInput, setCustomCodeInput] = useState<string>('');
   const [showCustomModal, setShowCustomModal] = useState<boolean>(false);
   const [customError, setCustomError] = useState<string>('');
 
-  // Chat State
+  // Trạng thái danh sách tin nhắn và biểu mẫu gửi chat hỗ trợ
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(false);
   const [isSending, setIsSending] = useState<boolean>(false);
@@ -58,7 +74,9 @@ function ContactChatContent() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Scroll messages
+  /**
+   * Cuộn khung hiển thị tin nhắn xuống vị trí mới nhất.
+   */
   const scrollToBottom = (smooth = true) => {
     const el = messagesContainerRef.current;
     if (!el) return;
@@ -69,7 +87,7 @@ function ContactChatContent() {
     }
   };
 
-  // Fetch logged-in user's orders
+  // Tải danh sách đơn hàng thật của người dùng đang đăng nhập để đưa vào dropdown
   useEffect(() => {
     if (user) {
       fetch(`/api/orders?userId=${user.id}`, {
@@ -85,11 +103,11 @@ function ContactChatContent() {
     }
   }, [user]);
 
-  // Build the complete dropdown options (Only genuine user orders)
+  // Tạo danh sách lựa chọn đầy đủ cho dropdown (ưu tiên đơn thật của người dùng, sau đó tới mã URL hoặc mã tự nhập)
   const dropdownOptions: DropdownItem[] = React.useMemo(() => {
     const list: DropdownItem[] = [];
 
-    // 1. User's own real orders (if logged in)
+    // 1. Các đơn hàng thật của người dùng (nếu đã đăng nhập)
     if (userOrders.length > 0) {
       userOrders.forEach((o) => {
         const c = o.orderCode || (o as any).code;
@@ -105,7 +123,7 @@ function ContactChatContent() {
       });
     }
 
-    // 2. URL orderCode if not already in list
+    // 2. Bổ sung mã đơn từ URL nếu chưa tồn tại trong danh sách đơn của người dùng
     if (urlOrderCode && !list.some((item) => item.code.toLowerCase() === urlOrderCode.toLowerCase())) {
       list.push({
         code: urlOrderCode,
@@ -115,7 +133,7 @@ function ContactChatContent() {
       });
     }
 
-    // 3. User custom code if entered and not already in list
+    // 3. Bổ sung mã đơn người dùng tự nhập nếu chưa nằm trong danh sách
     if (
       orderCode &&
       !list.some((item) => item.code.toLowerCase() === orderCode.toLowerCase())
@@ -131,7 +149,10 @@ function ContactChatContent() {
     return list;
   }, [userOrders, urlOrderCode, orderCode]);
 
-  // Fetch messages from Support API for this specific orderCode (only when authenticated)
+  /**
+   * Tải danh sách tin nhắn từ Support API cho mã đơn hàng đang chọn (chỉ chạy khi đã đăng nhập).
+   * Kiểm tra tin nhắn cuối cùng để tránh re-render dư thừa và tự cuộn khi người dùng ở gần cuối khung chat.
+   */
   const fetchMessages = async (isInitialOrManual = false) => {
     if (!user || !orderCode) return;
     try {
@@ -142,6 +163,7 @@ function ContactChatContent() {
         const incoming: SupportMessage[] = data.data;
 
         setMessages((prev) => {
+          // Bỏ qua cập nhật state nếu số lượng và ID tin nhắn cuối không thay đổi
           if (
             prev.length === incoming.length &&
             prev.length > 0 &&
@@ -153,6 +175,7 @@ function ContactChatContent() {
             return prev;
           }
 
+          // Chỉ tự động cuộn xuống đáy khi mở lần đầu/bấm làm mới hoặc người dùng đang xem gần cuối
           const el = messagesContainerRef.current;
           const wasNearBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight < 120 : true;
 
@@ -172,7 +195,7 @@ function ContactChatContent() {
     }
   };
 
-  // Poll messages every 3.5s when user is authenticated and orderCode is active
+  // Tự động polling tin nhắn mỗi 3,5 giây khi người dùng đã đăng nhập và đang chọn một mã đơn hàng
   useEffect(() => {
     if (!user || !orderCode) {
       setMessages([]);
@@ -187,7 +210,10 @@ function ContactChatContent() {
     return () => clearInterval(interval);
   }, [user?.id, orderCode]);
 
-  // Handle dropdown change
+  /**
+   * Xử lý khi người dùng thay đổi lựa chọn trong dropdown mã đơn hàng.
+   * Nếu chọn mục tự nhập thì mở modal, ngược lại chuẩn hóa mã đơn và focus ô nhập tin nhắn.
+   */
   const handleDropdownChange = (val: string) => {
     if (val === '__MANUAL_INPUT__') {
       setShowCustomModal(true);
@@ -201,7 +227,9 @@ function ContactChatContent() {
     }
   };
 
-  // Confirm manual code
+  /**
+   * Xác nhận mã đơn hàng tự nhập trong modal; kiểm tra không được để trống.
+   */
   const handleConfirmCustomCode = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const clean = customCodeInput.trim().replace(/^#+/, '');
@@ -216,12 +244,15 @@ function ContactChatContent() {
     setTimeout(() => inputRef.current?.focus(), 150);
   };
 
-  // Handle Send Message
+  /**
+   * Gửi tin nhắn hỗ trợ (hoặc khiếu nại) lên `/api/support` cho đơn hàng đang chọn.
+   */
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanMsg = inputText.trim();
     if (!cleanMsg || isSending) return;
 
+    // Bắt buộc phải chọn mã đơn hàng trước khi gửi tin nhắn
     if (!orderCode) {
       alert('Vui lòng chọn mã đơn hàng trong dropdown trước khi gửi tin nhắn hỗ trợ!');
       return;
@@ -246,6 +277,7 @@ function ContactChatContent() {
 
       const data = await res.json();
       if (data.success && data.data) {
+        // Nối tin nhắn mới vào danh sách, xóa nội dung ô nhập và đặt lại cờ khiếu nại
         setMessages((prev) => [...prev, data.data]);
         setInputText('');
         setIsComplaint(false);
@@ -263,7 +295,7 @@ function ContactChatContent() {
     }
   };
 
-  // Active item info
+  // Tìm thông tin nhãn trạng thái của mã đơn đang được chọn trong dropdown
   const activeItem = dropdownOptions.find(
     (item) => item.code.toLowerCase() === orderCode.toLowerCase()
   );
@@ -271,7 +303,7 @@ function ContactChatContent() {
   return (
     <div className="min-h-screen bg-[#FFFAF0] py-8 sm:py-10">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        {/* Header Band */}
+        {/* Phần tiêu đề giới thiệu trang hỗ trợ */}
         <div className="text-center max-w-2xl mx-auto space-y-2">
           <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0f172a] tracking-tight">
             Tư Vấn & Hỗ Trợ Đơn Hàng NooNee
@@ -281,9 +313,9 @@ function ContactChatContent() {
           </p>
         </div>
 
-        {/* Main 2-Column Layout */}
+        {/* Bố cục chính 2 cột: Thông tin quán (trái) & Khung chat hỗ trợ (phải) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
-          {/* Left Column: Store Info & Direct Hotline Call */}
+          {/* Cột trái: Thông tin các cơ sở nhà hàng & hotline liên hệ trực tiếp */}
           <div className="lg:col-span-4 space-y-4">
             <div className="bg-white rounded-[10px] border border-[#dddddd] p-5 sm:p-6 shadow-xs space-y-4">
               <h2 className="text-base font-bold text-[#181d26] pb-3 border-b border-[#dddddd] flex items-center gap-2">
@@ -343,10 +375,10 @@ function ContactChatContent() {
             </div>
           </div>
 
-          {/* Right Column: Interactive Support Chat Area */}
+          {/* Cột phải: Khu vực chat hỗ trợ trực tuyến theo đơn hàng */}
           <div className="lg:col-span-8">
             <div className="bg-white rounded-[10px] border border-[#dddddd] shadow-sm overflow-hidden flex flex-col h-[600px] sm:h-[640px]">
-              {/* Chat Window Top Bar */}
+              {/* Thanh tiêu đề cửa sổ chat hiển thị trạng thái kết nối và nút tải lại */}
               <div className="p-3.5 sm:p-4 bg-gradient-to-r from-[#181d26] to-[#262c36] text-white flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-full bg-[#A30029] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-xs">
@@ -382,7 +414,7 @@ function ContactChatContent() {
                 )}
               </div>
 
-              {/* ── DROPDOWN BAR: ALWAYS VISIBLE AT THE TOP OF THE CHAT ── */}
+              {/* Thanh dropdown chọn mã đơn hàng luôn hiển thị ở đầu khung chat */}
               <div className="bg-[#f8fafc] px-3.5 sm:px-4 py-2.5 border-b border-[#dddddd] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 shrink-0 text-[#181d26] font-bold text-[12px] sm:text-[13px]">
@@ -418,9 +450,9 @@ function ContactChatContent() {
                 )}
               </div>
 
-              {/* Body: Chat messages or prompt to choose order */}
+              {/* Phần thân khung chat: hiển thị lời nhắc chọn đơn hoặc danh sách tin nhắn */}
               {!orderCode ? (
-                /* ── PROMPT WHEN NO ORDER IS SELECTED ── */
+                /* Màn hình hướng dẫn khi chưa có mã đơn hàng nào được chọn */
                 <div className="flex-1 p-6 sm:p-8 flex flex-col items-center justify-center text-center bg-[#fcfbf9]/80 space-y-3.5">
                   <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#A30029] flex items-center justify-center mx-auto shadow-xs border border-red-100">
                     <Receipt className="w-7 h-7 stroke-1" />
@@ -458,7 +490,7 @@ function ContactChatContent() {
                   </div>
                 </div>
               ) : (
-                /* ── CHAT MESSAGES AREA (Active when order is confirmed) ── */
+                /* Khu vực danh sách tin nhắn (hoạt động khi đã chọn mã đơn hàng) */
                 <div ref={messagesContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3.5 bg-[#fcfbf9]/60">
                   {loadingMessages && messages.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-gray-400 text-[13px] gap-2">
@@ -515,7 +547,7 @@ function ContactChatContent() {
                 </div>
               )}
 
-              {/* Chat Input & Controls (Disabled when no orderCode is selected) */}
+              {/* Form nhập tin nhắn và tùy chọn đánh dấu khiếu nại (khóa khi chưa chọn mã đơn) */}
               <form onSubmit={handleSendMessage} className="p-3 sm:p-3.5 bg-white border-t border-[#dddddd] space-y-2">
                 <div className="flex items-center gap-2">
                   <input
@@ -549,7 +581,7 @@ function ContactChatContent() {
                   </button>
                 </div>
 
-                {/* Complaint Checkbox */}
+                {/* Hộp kiểm đánh dấu tin nhắn là khiếu nại chất lượng món/đơn hàng */}
                 <div className="flex items-center justify-between text-[11px] text-[#555a64] px-1">
                   <label className={`flex items-center gap-1.5 select-none ${!orderCode ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
                     <input
@@ -574,7 +606,7 @@ function ContactChatContent() {
         </div>
       </div>
 
-      {/* ── MODAL: MANUAL CODE INPUT (When user picks 'Tự nhập mã đơn khác') ── */}
+      {/* Modal tự nhập mã đơn hàng khi người dùng chọn 'Tự nhập mã đơn khác' */}
       {showCustomModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-[#dddddd] shadow-xl max-w-sm w-full p-5 space-y-4">
@@ -642,6 +674,9 @@ function ContactChatContent() {
   );
 }
 
+/**
+ * Component trang `/contact` được bọc trong `Suspense` để sử dụng `useSearchParams()`.
+ */
 export default function ContactPage() {
   return (
     <Suspense fallback={<div className="p-16 text-center text-[14px] text-gray-400">Đang kết nối trung tâm hỗ trợ...</div>}>
