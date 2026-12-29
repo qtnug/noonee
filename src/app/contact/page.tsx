@@ -301,7 +301,7 @@ function ContactChatContent() {
   );
 
   return (
-    <div className="min-h-screen bg-[#FFFAF0] py-8 sm:py-10">
+    <div className="min-h-screen bg-[#FFFAF0] py-8 sm:py-10 pb-24 sm:pb-10">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         {/* Phần tiêu đề giới thiệu trang hỗ trợ */}
         <div className="text-center max-w-2xl mx-auto space-y-2">
@@ -345,8 +345,8 @@ function ContactChatContent() {
                   </div>
                   <div>
                     <strong className="block text-[#181d26]">Hotline khẩn cấp:</strong>
-                    <a href="tel:0988888888" className="text-[#A30029] font-bold text-[14px] hover:underline">
-                      0988.888.888
+                    <a href="tel:0943190609" className="text-[#A30029] font-bold text-[14px] hover:underline">
+                      0943.190.609
                     </a>
                     <span className="block text-[11px] text-[#9297a0]">Hỗ trợ nhanh các đơn gấp</span>
                   </div>
@@ -358,7 +358,7 @@ function ContactChatContent() {
                   </div>
                   <div>
                     <strong className="block text-[#181d26]">Khung giờ phục vụ:</strong>
-                    <span>06:00 - 24:00 (Mỗi ngày)</span>
+                    <span>08:00 - 22:30 (Mỗi ngày)</span>
                   </div>
                 </div>
 
@@ -415,8 +415,8 @@ function ContactChatContent() {
               </div>
 
               {/* Thanh dropdown chọn mã đơn hàng luôn hiển thị ở đầu khung chat */}
-              <div className="bg-[#f8fafc] px-3.5 sm:px-4 py-2.5 border-b border-[#dddddd] flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="bg-[#f8fafc] px-3.5 sm:px-4 py-2.5 border-b border-[#dddddd] flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 flex-1 min-w-0 w-full">
                   <div className="flex items-center gap-1.5 shrink-0 text-[#181d26] font-bold text-[12px] sm:text-[13px]">
                     <Receipt className="w-4 h-4 text-[#A30029]" />
                     <span>Chọn mã đơn:</span>
@@ -425,7 +425,7 @@ function ContactChatContent() {
                   <select
                     value={orderCode || ''}
                     onChange={(e) => handleDropdownChange(e.target.value)}
-                    className="flex-1 h-9 px-3 bg-white border border-[#dddddd] rounded-[6px] text-[12px] sm:text-[13px] font-medium text-[#181d26] focus:outline-none focus:border-[#A30029] focus:ring-1 focus:ring-[#A30029] cursor-pointer shadow-2xs truncate"
+                    className="w-full min-w-0 sm:flex-1 h-9 px-3 bg-white border border-[#dddddd] rounded-[6px] text-[12px] sm:text-[13px] font-medium text-[#181d26] focus:outline-none focus:border-[#A30029] focus:ring-1 focus:ring-[#A30029] cursor-pointer shadow-2xs truncate"
                   >
                     <option value="">
                       {!user

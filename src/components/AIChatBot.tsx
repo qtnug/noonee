@@ -610,8 +610,8 @@ export default function AIChatBot() {
     showToast(`Đã thêm "${product.name}" vào giỏ hàng (${currentBranch.shortName})!`, 'success');
   };
 
-  // Ẩn nút AI và cửa sổ chat trên các trang quản trị (/admin) và đặt món tại bàn QR (/dine-in)
-  if (pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in')) {
+  // Ẩn nút AI và cửa sổ chat trên các trang quản trị (/admin), đặt món tại bàn QR (/dine-in) và trang CSKH trực tuyến (/contact)
+  if (pathname?.startsWith('/admin') || pathname?.startsWith('/dine-in') || pathname?.startsWith('/contact')) {
     return null;
   }
 
@@ -662,8 +662,8 @@ export default function AIChatBot() {
           aria-label={isOpen ? 'Đóng tư vấn' : 'Mở tư vấn món ăn (Kéo để di chuyển)'}
           title={isOpen ? 'Đóng tư vấn' : 'NooNee (Bấm để mở, kéo để di chuyển vị trí)'}
           className={`relative group flex items-center justify-center rounded-full shadow-xl transition-shadow cursor-grab active:cursor-grabbing select-none touch-none ${isOpen
-            ? 'w-12 h-12 bg-gray-800 text-white hover:bg-gray-900'
-            : 'w-14 h-14 bg-gradient-to-tr from-[#A30029] via-[#f03d52] to-[#ff5b4f] text-white hover:scale-105 active:scale-95 shadow-[#A30029]/30'
+            ? 'w-11 h-11 md:w-12 md:h-12 bg-gray-800 text-white hover:bg-gray-900'
+            : 'w-12 h-12 md:w-14 md:h-14 bg-gradient-to-tr from-[#A30029] via-[#f03d52] to-[#ff5b4f] text-white hover:scale-105 active:scale-95 shadow-[#A30029]/30'
             }`}
         >
           {!isOpen && (
@@ -671,11 +671,11 @@ export default function AIChatBot() {
           )}
 
           {isOpen ? (
-            <ChevronDown className="w-6 h-6 transition-transform group-hover:translate-y-0.5" />
+            <ChevronDown className="w-5 h-5 md:w-6 md:h-6 transition-transform group-hover:translate-y-0.5" />
           ) : (
             <div className="relative flex items-center justify-center">
-              <Bot className="w-7 h-7" />
-              <Sparkles className="w-3.5 h-3.5 absolute -top-1.5 -right-1.5 text-amber-300" />
+              <Bot className="w-6 h-6 md:w-7 md:h-7" />
+              <Sparkles className="w-3 h-3 md:w-3.5 md:h-3.5 absolute -top-1.5 -right-1.5 text-amber-300" />
             </div>
           )}
 

@@ -97,10 +97,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ showToast, success, error, info }}>
       {children}
 
-      {/* Vùng hiển thị danh sách thông báo nổi ở góc trên bên phải */}
+      {/* Vùng hiển thị danh sách thông báo nổi căn giữa phía trên để tránh đè nút đóng CartDrawer */}
       <div
         aria-live="assertive"
-        className="fixed top-4 right-4 sm:top-5 sm:right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
+        className="fixed top-4 left-1/2 -translate-x-1/2 sm:top-5 z-[60] flex flex-col gap-2.5 max-w-sm w-[calc(100%-2rem)] pointer-events-none"
       >
         {toasts.map((t) => {
           const isSuccess = t.type === 'success';

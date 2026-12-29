@@ -70,10 +70,10 @@ export default function NavbarPromoMarquee() {
         className="inline-flex items-center gap-1.5 hover:opacity-90 transition group cursor-pointer"
       >
         <span className="inline-flex items-center gap-0.5 bg-amber-400 text-red-950 text-[10px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
-          👥 ĐƠN NHÓM -15%
+          👥 ĐƠN NHÓM -10%
         </span>
         <span className="text-white font-normal">
-          Đặt món theo nhóm: <strong className="text-amber-200 font-medium">Giảm thêm tới 15%</strong> tổng hoá đơn &amp; gom đơn tiết kiệm ship
+          Đặt món theo nhóm: <strong className="text-amber-200 font-medium">Giảm thêm tới 10%</strong> tổng hoá đơn &amp; gom đơn tiết kiệm ship
         </span>
         <span className="inline-flex items-center text-amber-200 text-[10px] font-bold group-hover:translate-x-0.5 transition-transform">
           Tạo phòng ngay →

@@ -173,8 +173,8 @@ export default function ProductDetailActions({ product }: { product: Product }) 
           )}
         </div>
       ) : (
-      <div className="bg-[#fff1f2]/40 p-4 rounded-[10px] border border-[#fecdd3] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="bg-[#fff1f2]/40 p-4 rounded-[10px] border border-[#fecdd3] flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <div className="text-[12px] text-[#41454d]">
             Đơn giá: <strong className="text-[#181d26] font-bold">{formatVND(itemUnitPrice)}</strong>
             {toppingsTotal > 0 && (
@@ -183,12 +183,12 @@ export default function ProductDetailActions({ product }: { product: Product }) 
               </span>
             )}
           </div>
-          <div className="text-xl sm:text-2xl font-bold text-[#A30029]">
+          <div className="text-xl sm:text-2xl font-bold text-[#A30029] whitespace-nowrap">
             Tổng: {formatVND(totalPrice)}
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 w-full">
           {/* Bộ tăng/giảm số lượng món */}
           <div className="flex items-center border border-[#dddddd] rounded-[6px] bg-white h-11 px-1 shrink-0">
             <button
@@ -217,7 +217,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
             type="button"
             onClick={handleAdd}
             disabled={!product.isAvailable}
-            className={`h-11 px-3.5 sm:px-4 rounded-[8px] font-semibold text-[13px] border border-[#dddddd] bg-white hover:border-[#A30029] text-[#181d26] flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs shrink-0 ${
+            className={`h-11 px-3.5 sm:px-4 rounded-[8px] font-semibold text-[13px] border border-[#dddddd] bg-white hover:border-[#A30029] text-[#181d26] flex-1 sm:flex-initial flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs shrink-0 whitespace-nowrap ${
               !product.isAvailable ? 'opacity-50 cursor-not-allowed' : ''
             }`}
           >
@@ -239,7 +239,7 @@ export default function ProductDetailActions({ product }: { product: Product }) 
             type="button"
             onClick={handleBuyNow}
             disabled={!product.isAvailable}
-            className={`h-11 px-4 sm:px-6 rounded-[8px] font-semibold text-[13px] sm:text-[14px] flex-1 sm:flex-initial flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs ${
+            className={`h-11 px-4 sm:px-6 rounded-[8px] font-semibold text-[13px] sm:text-[14px] flex-1 flex items-center justify-center gap-1.5 transition cursor-pointer shadow-xs whitespace-nowrap ${
               !product.isAvailable
                 ? 'bg-[#f8fafc] text-[#9297a0] border border-[#dddddd] cursor-not-allowed'
                 : 'bg-[#A30029] hover:bg-[#850021] active:bg-[#6e001b] text-white'

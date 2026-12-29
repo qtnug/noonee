@@ -138,7 +138,7 @@ export default function BestSellerPage() {
   });
 
   return (
-    <div className="bg-[#FFFAF0] min-h-screen pb-16">
+    <div className="bg-[#FFFAF0] min-h-screen pb-24 md:pb-16">
       {/* 1. Banner đầu trang giới thiệu Top Món Bán Chạy */}
       <div className="bg-gradient-to-r from-[#181d26] via-[#2c1418] to-[#181d26] text-white py-10 sm:py-12 border-b border-[#dddddd] relative overflow-hidden">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">

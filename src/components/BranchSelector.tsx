@@ -45,19 +45,19 @@ export default function BranchSelector({ compact = false }: BranchSelectorProps)
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#e2d5c8] bg-white/95 hover:bg-white hover:border-[#A30029] text-[#181d26] transition shadow-2xs group cursor-pointer ${
-          compact ? 'text-[12px]' : 'text-[13px]'
+        className={`flex items-center gap-1 sm:gap-1.5 rounded-lg border border-[#e2d5c8] bg-white/95 hover:bg-white hover:border-[#A30029] text-[#181d26] transition shadow-2xs group cursor-pointer ${
+          compact ? 'px-2 py-1.5 sm:px-3 text-[11px] sm:text-[13px]' : 'px-3 py-1.5 text-[13px]'
         }`}
         title="Bấm để đổi cơ sở phục vụ"
       >
-        <span className="w-5 h-5 rounded-full bg-red-50 text-[#A30029] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-          <CiLocationOn className="w-3.5 h-3.5 stroke-2 text-[#A30029]" />
+        <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-red-50 text-[#A30029] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+          <CiLocationOn className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-2 text-[#A30029]" />
         </span>
-        <span className="font-bold text-[#A30029] truncate max-w-[130px] sm:max-w-[160px]">
+        <span className={`font-bold text-[#A30029] truncate ${compact ? 'max-w-[78px] sm:max-w-[150px]' : 'max-w-[130px] sm:max-w-[160px]'}`}>
           {currentBranch.shortName}
         </span>
         <CiCircleChevDown
-          className={`w-3.5 h-3.5 text-gray-400 group-hover:text-[#A30029] transition-transform duration-200 ${
+          className={`w-3.5 h-3.5 text-gray-400 group-hover:text-[#A30029] shrink-0 transition-transform duration-200 ${
             isOpen ? 'rotate-180 text-[#A30029]' : ''
           }`}
         />

@@ -85,7 +85,7 @@ export default function MobileBottomNav() {
               <div className="relative">
                 <Icon className={`w-5 h-5 ${item.isActive ? 'stroke-[2.5]' : 'stroke-[1.75]'}`} />
                 {item.badge && (
-                  <span className="absolute -top-1.5 -right-3 text-[9px] font-extrabold px-1 bg-[#A30029] text-white rounded-full leading-tight animate-pulse">
+                  <span className="absolute -top-2 -right-4 text-[8px] font-extrabold px-1 py-[1px] bg-[#A30029] text-white rounded-full leading-tight animate-pulse">
                     {item.badge}
                   </span>
                 )}

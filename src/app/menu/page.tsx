@@ -363,22 +363,22 @@ function MenuPageContent() {
             </div>
 
             {/* Nút lọc món nổi bật và danh sách chọn kiểu sắp xếp */}
-            <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">
+            <div className="flex items-center gap-2 sm:gap-3 w-full md:w-auto justify-between md:justify-end">
               <button
                 onClick={() => setOnlyDeals(!onlyDeals)}
-                className={`h-11 px-4 rounded-[6px] text-[13px] font-semibold transition flex items-center gap-1.5 border cursor-pointer ${onlyDeals
+                className={`h-11 px-3 sm:px-4 rounded-[6px] text-[13px] font-semibold transition flex items-center gap-1.5 border cursor-pointer whitespace-nowrap shrink-0 ${onlyDeals
                   ? 'bg-[#A30029] text-white border-[#A30029] shadow-xs'
                   : 'bg-white text-[#A30029] border-[#fecdd3] hover:bg-[#fff1f2]'
                   }`}
               >
-                <Tag className="w-3.5 h-3.5" />
+                <Tag className="w-3.5 h-3.5 shrink-0" />
                 <span>Món nổi bật</span>
               </button>
 
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
-                className="h-11 text-[13px] bg-white border border-[#dddddd] rounded-[6px] px-3 text-[#181d26] font-medium focus:outline-none focus:border-[#A30029] cursor-pointer shadow-2xs"
+                className="h-11 min-w-0 flex-1 sm:flex-none text-[13px] bg-white border border-[#dddddd] rounded-[6px] pl-2.5 pr-7 sm:px-3 text-[#181d26] font-medium focus:outline-none focus:border-[#A30029] cursor-pointer shadow-2xs truncate"
               >
                 <option value="best-seller">🔥 Sắp xếp: Bán chạy & Đánh giá</option>
                 <option value="price-asc">💰 Giá: Thấp đến cao</option>

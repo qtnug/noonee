@@ -172,7 +172,7 @@ function LoginContent() {
   }
 
   return (
-    <div className="min-h-[85vh] flex items-center justify-center px-4 py-16 bg-[#ffffff]">
+    <div className="min-h-[85vh] flex items-center justify-center px-4 py-16 bg-[#FFFAF0]">
       <div className="w-full max-w-md bg-white rounded-[12px] p-8 border border-[#dddddd] shadow-sm space-y-6">
         {/* Khu vực thương hiệu và tiêu đề trang */}
         <div className="text-center space-y-2">

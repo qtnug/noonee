@@ -176,11 +176,11 @@ export default function Navbar() {
       {/* Lớp Canvas hiệu ứng thời tiết 60fps chạy giới hạn bên trong thanh Navbar */}
       <NavbarWeatherCanvas theme={theme} />
 
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
+      <div className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4">
         {/* Bên trái: Logo thương hiệu NooNee và cụm liên kết điều hướng */}
-        <div className="flex items-center gap-6 shrink-0">
+        <div className="flex items-center gap-3 lg:gap-6 shrink-0">
           <Link href="/" className="flex items-center gap-1 group py-1">
-            <span className="font-friem text-3xl tracking-wide text-[#0f172a] group-hover:text-[#A30029] transition-colors">
+            <span className="font-friem text-2xl sm:text-3xl tracking-wide text-[#0f172a] group-hover:text-[#A30029] transition-colors">
               NooNee<span className="text-[#A30029]">.</span>
             </span>
           </Link>
@@ -307,14 +307,14 @@ export default function Navbar() {
         <div className="flex-1" />
 
         {/* Cụm thao tác bên phải: chọn cơ sở, giỏ hàng, tài khoản, nút đặt món và nút menu mobile */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          {/* Bộ chọn chi nhánh phục vụ */}
-          <BranchSelector />
+        <div className="flex items-center gap-1 sm:gap-2.5 lg:gap-3 shrink-0 min-w-0">
+          {/* Bộ chọn chi nhánh phục vụ (thu gọn trên màn hình mobile nhỏ để không đẩy tràn các nút phải) */}
+          <BranchSelector compact />
 
           {/* Nút mở ngăn kéo giỏ hàng kèm số lượng món */}
           <button
             onClick={() => setIsCartOpen(true)}
-            className={`flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-lg border transition shadow-2xs cursor-pointer ${
+            className={`flex items-center gap-1 sm:gap-2 h-9 sm:h-10 px-2 sm:px-3.5 rounded-lg border transition shadow-2xs cursor-pointer ${
               isCartBumping
                 ? 'border-[#A30029] bg-rose-50 text-[#A30029] scale-105 shadow-md shadow-red-500/15'
                 : 'border-[#dddddd] hover:border-[#A30029] bg-white text-[#181d26] hover:text-[#A30029] hover:bg-red-50/30'

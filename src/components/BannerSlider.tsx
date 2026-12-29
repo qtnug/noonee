@@ -172,7 +172,7 @@ export default function BannerSlider({ bestSellers }: BannerSliderProps) {
 
                     <div className="pt-2.5 mt-2 border-t border-zinc-800/80 flex items-center justify-between gap-2">
                       <div>
-                        <span className="text-[15px] sm:text-[16px] font-black text-[#A30029] block leading-tight">
+                        <span className="text-[15px] sm:text-[16px] font-black text-[#ff5c7c] block leading-tight">
                           {formattedPrice}
                         </span>
                       </div>
