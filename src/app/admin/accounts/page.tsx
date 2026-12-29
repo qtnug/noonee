@@ -25,6 +25,7 @@ import {
 import { User } from '@/types';
 import { formatDate } from '@/lib/utils';
 import { useAdminBranch } from '@/context/AdminBranchContext';
+import AdminPagination from '@/components/AdminPagination';
 
 /**
  * Component chính của trang Quản lý tài khoản nhân sự (`/admin/accounts`).
@@ -251,6 +252,14 @@ export default function AdminAccountsPage() {
   const staffCount = filteredAccounts.filter((u) => u.role === 'staff').length;
   const managerCount = filteredAccounts.filter((u) => u.role === 'manager').length;
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [adminBranch, roleFilter, searchQuery]);
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredAccounts.length / pageSize)));
+  const paginatedAccounts = filteredAccounts.slice((safePage - 1) * pageSize, safePage * pageSize);
+
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Tiêu đề trang và nút mở modal tạo tài khoản mới */}
@@ -350,7 +359,7 @@ export default function AdminAccountsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#dddddd]">
-                {filteredAccounts.map((u) => {
+                {paginatedAccounts.map((u) => {
                   const isSuperAdmin = u.role === 'admin';
                   const isActive = u.isActive !== false;
                   return (
@@ -456,6 +465,15 @@ export default function AdminAccountsPage() {
               </tbody>
             </table>
           </div>
+        )}
+        {!loading && filteredAccounts.length > 0 && (
+          <AdminPagination
+            currentPage={safePage}
+            totalItems={filteredAccounts.length}
+            pageSize={pageSize}
+            unitLabel="tài khoản"
+            onPageChange={setCurrentPage}
+          />
         )}
       </div>
 

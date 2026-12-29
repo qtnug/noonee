@@ -1,7 +1,6 @@
 /**
- * API Route xem nhật ký thao tác hệ thống quản trị (`GET /api/admin/logs`).
- * Thuộc tính năng Giám sát & Nhật ký hoạt động của NooNee Food:
- * chỉ cho phép Admin (xem tất cả hoặc lọc theo cơ sở) và Manager (chỉ xem cơ sở của mình).
+ * API Route xem và lọc nhật ký thao tác hệ thống quản trị (`GET /api/admin/logs`).
+ * Chỉ cho phép Admin (xem tất cả hoặc lọc theo cơ sở) và Manager (chỉ xem cơ sở của mình).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -10,12 +9,8 @@ import { resolveLiveUser, AuthError } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * Lấy danh sách tối đa 150 bản ghi nhật ký thao tác quản trị mới nhất theo quyền và cơ sở.
- */
 export async function GET(request: NextRequest) {
   try {
-    // Xác thực người dùng nội bộ đang đăng nhập từ phiên/token
     let liveUser;
     try {
       liveUser = await resolveLiveUser(request);
@@ -26,22 +21,33 @@ export async function GET(request: NextRequest) {
       throw authErr;
     }
 
-    // Chỉ Admin hoặc Quản lý mới được phép xem nhật ký hệ thống
     if (liveUser.role !== 'admin' && liveUser.role !== 'manager') {
       return NextResponse.json({ success: false, message: 'Không có quyền xem nhật ký hệ thống' }, { status: 403 });
     }
 
-    // Quản lý chỉ xem được nhật ký tại cơ sở mình phụ trách; Admin có thể chọn theo cơ sở hoặc xem toàn bộ
     const { searchParams } = new URL(request.url);
     const branchParam = searchParams.get('branchId');
     const branchId =
       liveUser.role === 'manager'
         ? liveUser.branchId || 1
         : branchParam && branchParam !== 'all'
-        ? parseInt(branchParam, 10)
-        : null;
+          ? parseInt(branchParam, 10)
+          : null;
 
-    const logs = await getAdminLogs(branchId, 150);
+    const limitParam = parseInt(searchParams.get('limit') || '500', 10);
+    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(1, limitParam), 2000) : 500;
+
+    const logs = await getAdminLogs({
+      branchId,
+      targetType: searchParams.get('targetType'),
+      action: searchParams.get('action'),
+      role: searchParams.get('role'),
+      search: searchParams.get('q') || searchParams.get('search'),
+      from: searchParams.get('from'),
+      to: searchParams.get('to'),
+      limit,
+    });
+
     return NextResponse.json({ success: true, data: logs });
   } catch (error) {
     console.error('GET /api/admin/logs error:', error);

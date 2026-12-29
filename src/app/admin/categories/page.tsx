@@ -23,6 +23,7 @@ import {
 } from 'react-icons/ci';
 import { Category, Product } from '@/types';
 import { generateSlug } from '@/lib/utils';
+import AdminPagination from '@/components/AdminPagination';
 
 // Danh sách biểu tượng gợi ý để gắn cho từng danh mục món ăn
 const POPULAR_ICONS = [
@@ -107,6 +108,14 @@ export default function AdminCategoriesPage() {
         (c.description && c.description.toLowerCase().includes(q))
     );
   }, [categories, searchTerm]);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 8;
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredCategories.length / pageSize)));
+  const paginatedCategories = filteredCategories.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   // Tự động tạo đường dẫn URL (slug) theo tên danh mục khi đang ở chế độ Tạo mới
   const handleNameChange = (val: string) => {
@@ -435,7 +444,7 @@ export default function AdminCategoriesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#dddddd]">
-                  {filteredCategories.map((c) => {
+                  {paginatedCategories.map((c) => {
                     const count = productCountMap[c.id] || 0;
                     const isSelected = editingCategory?.id === c.id;
 
@@ -500,6 +509,13 @@ export default function AdminCategoriesPage() {
                   })}
                 </tbody>
               </table>
+              <AdminPagination
+                currentPage={safePage}
+                totalItems={filteredCategories.length}
+                pageSize={pageSize}
+                unitLabel="danh mục"
+                onPageChange={setCurrentPage}
+              />
             </div>
           )}
         </div>

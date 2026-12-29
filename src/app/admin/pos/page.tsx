@@ -14,6 +14,7 @@ import {
   CiCircleCheck as CheckCircle2,
 } from 'react-icons/ci';
 import VietQRCode from '@/components/VietQRCode';
+import AdminPagination from '@/components/AdminPagination';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 import { formatVND } from '@/lib/utils';
 import type { Category, Product, ProductTopping, RestaurantTable } from '@/types';
@@ -215,6 +216,14 @@ export default function AdminPosPage() {
     return true;
   });
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 12;
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeCat, search, selectedTableId, adminBranch]);
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(visibleProducts.length / pageSize)));
+  const paginatedProducts = visibleProducts.slice((safePage - 1) * pageSize, safePage * pageSize);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Cột trái: Chọn bàn phục vụ và thực đơn món ăn */}
@@ -287,7 +296,7 @@ export default function AdminPosPage() {
 
         {/* Lưới thẻ món ăn có thể bấm để thêm vào phiếu */}
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-          {visibleProducts.map((p) => (
+          {paginatedProducts.map((p) => (
             <button
               key={p.id}
               type="button"
@@ -308,6 +317,15 @@ export default function AdminPosPage() {
             </button>
           ))}
         </div>
+        <AdminPagination
+          currentPage={safePage}
+          totalItems={visibleProducts.length}
+          pageSize={pageSize}
+          unitLabel="món ăn"
+          onPageChange={setCurrentPage}
+          standalone
+          compact
+        />
       </div>
 
       {/* Cột phải: Phiếu order tại bàn và thanh toán */}

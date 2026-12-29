@@ -82,8 +82,9 @@ export function filterActiveCoupons(coupons: Coupon[], now = new Date()): Coupon
   return (coupons || []).filter((c) => {
     if (c.isActive === false) return false;
     if (c.usageLimit && c.usageLimit > 0 && (c.usedCount || 0) >= c.usageLimit) return false;
-    if (c.expiryDate && c.expiryDate.trim() !== '') {
-      const expMs = parseCouponExpiryEndOfDayMs(c.expiryDate);
+    const rawExp = c.expiryDate as string | Date | undefined | null;
+    if (rawExp instanceof Date || (typeof rawExp === 'string' && rawExp.trim() !== '')) {
+      const expMs = parseCouponExpiryEndOfDayMs(rawExp);
       if (expMs === null || nowMs > expMs) return false;
     }
     return true;

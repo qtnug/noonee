@@ -11,30 +11,67 @@ import type { MembershipTierName } from './membership.ts';
 const VN_TZ_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 /**
- * Chuyển chuỗi ngày dạng YYYY-MM-DD hoặc DD/MM/YYYY thành mốc thời gian cuối ngày
- * theo múi giờ Asia/Ho_Chi_Minh (UTC+7, tức 23:59:59.999+07:00) tính bằng epoch ms.
+ * Chuẩn hóa giá trị `expiryDate` (từ kiểu `Date` của driver `mssql` hoặc chuỗi ISO có hậu tố `T...`)
+ * về chuỗi ngày gọn `YYYY-MM-DD` (hoặc giữ nguyên `DD/MM/YYYY`), trả về `undefined` nếu rỗng.
+ */
+export function formatCouponExpiryDate(expiryDate?: string | Date | null): string | undefined {
+  if (!expiryDate) return undefined;
+  if (expiryDate instanceof Date) {
+    if (Number.isNaN(expiryDate.getTime())) return undefined;
+    return expiryDate.toISOString().slice(0, 10);
+  }
+  if (typeof expiryDate !== 'string') return undefined;
+  const trimmed = expiryDate.trim();
+  if (!trimmed) return undefined;
+
+  const isoPrefix = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(trimmed);
+  if (isoPrefix && parseCouponExpiryEndOfDayMs(trimmed) !== null) {
+    const y = isoPrefix[1];
+    const m = isoPrefix[2].padStart(2, '0');
+    const d = isoPrefix[3].padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return trimmed;
+}
+
+/**
+ * Chuyển đối tượng `Date`, chuỗi ngày `YYYY-MM-DD`, chuỗi ISO `YYYY-MM-DDTHH:mm:ss...` hoặc `DD/MM/YYYY`
+ * thành mốc thời gian cuối ngày theo múi giờ Asia/Ho_Chi_Minh (UTC+7, tức 23:59:59.999+07:00) tính bằng epoch ms.
  * Kiểm tra chặt chẽ ngày lịch hợp lệ (từ chối ngày tràn như 31/02/2026) và trả về null nếu sai định dạng.
  */
-export function parseCouponExpiryEndOfDayMs(expiryDate?: string | null): number | null {
-  if (!expiryDate || typeof expiryDate !== 'string') return null;
-  const trimmed = expiryDate.trim();
-  if (!trimmed) return null;
+export function parseCouponExpiryEndOfDayMs(expiryDate?: string | Date | null): number | null {
+  if (!expiryDate) return null;
 
   let year: number;
   let month: number;
   let day: number;
 
-  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
-  const vnMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  if (expiryDate instanceof Date) {
+    if (Number.isNaN(expiryDate.getTime())) return null;
+    year = expiryDate.getUTCFullYear();
+    month = expiryDate.getUTCMonth() + 1;
+    day = expiryDate.getUTCDate();
+  } else if (typeof expiryDate === 'string') {
+    const trimmed = expiryDate.trim();
+    if (!trimmed) return null;
 
-  if (isoMatch) {
-    year = Number(isoMatch[1]);
-    month = Number(isoMatch[2]);
-    day = Number(isoMatch[3]);
-  } else if (vnMatch) {
-    day = Number(vnMatch[1]);
-    month = Number(vnMatch[2]);
-    year = Number(vnMatch[3]);
+    const isoMatch =
+      /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(
+        trimmed
+      );
+    const vnMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+
+    if (isoMatch) {
+      year = Number(isoMatch[1]);
+      month = Number(isoMatch[2]);
+      day = Number(isoMatch[3]);
+    } else if (vnMatch) {
+      day = Number(vnMatch[1]);
+      month = Number(vnMatch[2]);
+      year = Number(vnMatch[3]);
+    } else {
+      return null;
+    }
   } else {
     return null;
   }
@@ -166,13 +203,17 @@ export function validateCoupon(
     };
   }
 
-  // 1. Kiểm tra ngày hết hạn (tính đến cuối ngày theo múi giờ Asia/Ho_Chi_Minh UTC+7; fail-closed nếu sai định dạng)
-  if (coupon.expiryDate && coupon.expiryDate.trim() !== '') {
-    const expMs = parseCouponExpiryEndOfDayMs(coupon.expiryDate);
+  // 1. Kiểm tra ngày hết hạn (tính đến cuối ngày theo múi giờ Asia/Ho_Chi_Minh UTC+7; hỗ trợ cả Date từ mssql & chuỗi ISO; fail-closed nếu sai định dạng)
+  const rawExpiry = coupon.expiryDate as string | Date | undefined | null;
+  const hasExpiry =
+    rawExpiry instanceof Date || (typeof rawExpiry === 'string' && rawExpiry.trim() !== '');
+  if (hasExpiry) {
+    const expMs = parseCouponExpiryEndOfDayMs(rawExpiry);
     if (expMs === null || now.getTime() > expMs) {
+      const displayDate = formatCouponExpiryDate(rawExpiry) || String(rawExpiry);
       return {
         valid: false,
-        message: `Mã giảm giá "${coupon.code}" đã hết hạn sử dụng vào ngày ${coupon.expiryDate}`,
+        message: `Mã giảm giá "${coupon.code}" đã hết hạn sử dụng vào ngày ${displayDate}`,
         discountAmount: 0,
       };
     }

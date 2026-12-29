@@ -4199,6 +4199,36 @@ export async function completeGroupOrder(code: string, orderCode: string): Promi
 // ==========================================
 
 /**
+ * Chuẩn hóa cột `expiryDate` đọc từ SQL Server (`DATE` -> `Date` object hoặc chuỗi ISO) về chuỗi `YYYY-MM-DD`.
+ */
+function normalizeDbCouponExpiry(raw: unknown): string | undefined {
+  if (!raw) return undefined;
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? undefined : raw.toISOString().slice(0, 10);
+  }
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return undefined;
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s.slice(0, 10);
+    return s;
+  }
+  return undefined;
+}
+
+/**
+ * Chuẩn hóa ngày hết hạn đầu vào (hỗ trợ cả `DD/MM/YYYY` lẫn `YYYY-MM-DD...`) sang `YYYY-MM-DD` để lưu an toàn vào cột `DATE` của SQL Server.
+ */
+function toSqlCouponDateInput(raw?: string | Date | null): string | null {
+  const norm = normalizeDbCouponExpiry(raw);
+  if (!norm) return null;
+  const vn = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(norm);
+  if (vn) {
+    return `${vn[3]}-${vn[2].padStart(2, '0')}-${vn[1].padStart(2, '0')}`;
+  }
+  return norm;
+}
+
+/**
  * Lấy danh sách mã giảm giá / freeship từ bảng `Coupons`, hỗ trợ lọc theo trạng thái hoạt động và loại mã.
  */
 export async function getCoupons(options?: { activeOnly?: boolean; type?: string }): Promise<Coupon[]> {
@@ -4242,7 +4272,7 @@ export async function getCoupons(options?: { activeOnly?: boolean; type?: string
       forNewUserOnly: Boolean(r.forNewUserOnly),
       badge: r.badge || undefined,
       minTier: r.minTier || undefined,
-      expiryDate: r.expiryDate || undefined,
+      expiryDate: normalizeDbCouponExpiry(r.expiryDate),
       usageLimit: Number(r.usageLimit) || 100,
       usedCount: Number(r.usedCount) || 0,
       categoryExclusive: r.categoryExclusive || 'all',
@@ -4293,7 +4323,7 @@ export async function getCouponByCode(code: string): Promise<Coupon | null> {
           forNewUserOnly: Boolean(r.forNewUserOnly),
           badge: r.badge || undefined,
           minTier: r.minTier || undefined,
-          expiryDate: r.expiryDate || undefined,
+          expiryDate: normalizeDbCouponExpiry(r.expiryDate),
           usageLimit: Number(r.usageLimit) || 100,
           usedCount: Number(r.usedCount) || 0,
           categoryExclusive: r.categoryExclusive || 'all',
@@ -4332,7 +4362,7 @@ export async function createCoupon(data: Coupon): Promise<Coupon> {
   req.input('forNewUserOnly', sql.Bit, data.forNewUserOnly ? 1 : 0);
   req.input('badge', sql.NVarChar(100), data.badge || null);
   req.input('minTier', sql.NVarChar(50), data.minTier || null);
-  req.input('expiryDate', sql.NVarChar(50), data.expiryDate || null);
+  req.input('expiryDate', sql.NVarChar(50), toSqlCouponDateInput(data.expiryDate));
   req.input('usageLimit', sql.Int, Number(data.usageLimit) || 100);
   req.input('usedCount', sql.Int, Number(data.usedCount) || 0);
   req.input('categoryExclusive', sql.NVarChar(50), data.categoryExclusive || 'all');
@@ -4398,7 +4428,7 @@ export async function createCoupon(data: Coupon): Promise<Coupon> {
       forNewUserOnly: Boolean(r.forNewUserOnly),
       badge: r.badge || undefined,
       minTier: r.minTier || undefined,
-      expiryDate: r.expiryDate || undefined,
+      expiryDate: normalizeDbCouponExpiry(r.expiryDate),
       usageLimit: Number(r.usageLimit) || 100,
       usedCount: Number(r.usedCount) || 0,
       categoryExclusive: r.categoryExclusive || 'all',
@@ -4718,21 +4748,79 @@ export async function logAdminAction(entry: Omit<AdminLog, 'id' | 'createdAt'>):
   }
 }
 
+/** Tùy chọn lọc và tìm kiếm nhật ký thao tác quản trị (`AdminLogs`) */
+export interface AdminLogQueryOptions {
+  branchId?: number | null;
+  targetType?: string | null;
+  action?: string | null;
+  role?: string | null;
+  search?: string | null;
+  from?: string | null;
+  to?: string | null;
+  limit?: number;
+}
+
 /**
- * Lấy danh sách nhật ký thao tác quản trị gần nhất (có thể lọc theo chi nhánh `branchId`).
+ * Lấy danh sách nhật ký thao tác quản trị gần nhất (hỗ trợ lọc theo chi nhánh, đối tượng, hành động, vai trò, khoảng ngày và từ khóa).
  */
-export async function getAdminLogs(branchId?: number | null, limit = 150): Promise<AdminLog[]> {
+export async function getAdminLogs(
+  branchIdOrOptions?: number | null | AdminLogQueryOptions,
+  limitArg = 500
+): Promise<AdminLog[]> {
+  const opts: AdminLogQueryOptions =
+    typeof branchIdOrOptions === 'object' && branchIdOrOptions !== null
+      ? branchIdOrOptions
+      : { branchId: branchIdOrOptions ?? null, limit: limitArg };
+
+  const branchId = opts.branchId ?? null;
+  const targetType = opts.targetType?.trim() || null;
+  const action = opts.action?.trim() || null;
+  const role = opts.role?.trim().toLowerCase() || null;
+  const search = opts.search?.trim() || null;
+  const from = opts.from && /^\d{4}-\d{2}-\d{2}$/.test(opts.from.trim()) ? opts.from.trim() : null;
+  const to = opts.to && /^\d{4}-\d{2}-\d{2}$/.test(opts.to.trim()) ? opts.to.trim() : null;
+  const safeLimit = Math.min(Math.max(1, Number(opts.limit) || limitArg || 500), 2000);
+
   try {
     await ensureDineInAndLogSchema();
     const pool = await getCloudPool();
     if (pool) {
       const req = pool.request();
-      req.input('limit', sql.Int, limit);
-      let where = '';
+      req.input('limit', sql.Int, safeLimit);
+      const clauses: string[] = [];
+
       if (branchId) {
         req.input('branchId', sql.Int, branchId);
-        where = 'WHERE branchId = @branchId OR branchId IS NULL';
+        clauses.push('(branchId = @branchId OR branchId IS NULL)');
       }
+      if (targetType && targetType !== 'all') {
+        req.input('targetType', sql.NVarChar(50), targetType);
+        clauses.push('targetType = @targetType');
+      }
+      if (action && action !== 'all') {
+        req.input('action', sql.NVarChar(80), action);
+        clauses.push('action = @action');
+      }
+      if (role && role !== 'all') {
+        req.input('role', sql.NVarChar(50), role);
+        clauses.push('LOWER(adminRole) = @role');
+      }
+      if (from) {
+        req.input('fromDate', sql.Date, from);
+        clauses.push('CAST(createdAt AS DATE) >= @fromDate');
+      }
+      if (to) {
+        req.input('toDate', sql.Date, to);
+        clauses.push('CAST(createdAt AS DATE) <= @toDate');
+      }
+      if (search) {
+        req.input('q', sql.NVarChar(200), `%${search}%`);
+        clauses.push(
+          "(adminName LIKE @q OR action LIKE @q OR ISNULL(targetId, '') LIKE @q OR ISNULL(details, '') LIKE @q)"
+        );
+      }
+
+      const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
       const res = await req.query(`
         SELECT TOP (@limit) id, adminId, adminName, adminRole, branchId, action, targetType, targetId, details, createdAt
         FROM AdminLogs
@@ -4747,7 +4835,28 @@ export async function getAdminLogs(branchId?: number | null, limit = 150): Promi
   } catch (err) {
     console.error('getAdminLogs error:', err);
   }
-  return branchId ? inMemoryAdminLogs.filter((l) => !l.branchId || l.branchId === branchId).slice(0, limit) : inMemoryAdminLogs.slice(0, limit);
+
+  const qLower = search ? search.toLowerCase() : '';
+  return inMemoryAdminLogs
+    .filter((l) => {
+      if (branchId && l.branchId && l.branchId !== branchId) return false;
+      if (targetType && targetType !== 'all' && l.targetType !== targetType) return false;
+      if (action && action !== 'all' && l.action !== action) return false;
+      if (role && role !== 'all' && l.adminRole.toLowerCase() !== role) return false;
+      const dayStr = l.createdAt ? l.createdAt.slice(0, 10) : '';
+      if (from && dayStr && dayStr < from) return false;
+      if (to && dayStr && dayStr > to) return false;
+      if (qLower) {
+        const hit =
+          l.adminName.toLowerCase().includes(qLower) ||
+          l.action.toLowerCase().includes(qLower) ||
+          (l.targetId || '').toLowerCase().includes(qLower) ||
+          (l.details || '').toLowerCase().includes(qLower);
+        if (!hit) return false;
+      }
+      return true;
+    })
+    .slice(0, safeLimit);
 }
 
 /**

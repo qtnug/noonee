@@ -18,6 +18,7 @@ import {
 } from 'react-icons/ci';
 import { useAdminBranch } from '@/context/AdminBranchContext';
 import { useAuth } from '@/context/AuthContext';
+import AdminPagination from '@/components/AdminPagination';
 import type { RestaurantTable } from '@/types';
 
 /**
@@ -53,6 +54,14 @@ export default function AdminTablesPage() {
   const [editName, setEditName] = useState('');
   const [editCap, setEditCap] = useState<number>(4);
   const [updating, setUpdating] = useState(false);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 6;
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [adminBranch]);
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(tables.length / pageSize)));
+  const paginatedTables = tables.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   /** Hiển thị thông báo nhanh (toast) ở góc màn hình trong 3 giây */
   const showToast = (msg: string) => {
@@ -361,8 +370,9 @@ export default function AdminTablesPage() {
           Chưa có bàn nào tại cơ sở này. Hãy thêm bàn đầu tiên ở khung bên trên.
         </div>
       ) : (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {tables.map((t) => (
+          {paginatedTables.map((t) => (
             <div
               key={t.id}
               className={`bg-white rounded-[10px] border p-4 flex flex-col justify-between transition ${
@@ -474,6 +484,15 @@ export default function AdminTablesPage() {
               </div>
             </div>
           ))}
+        </div>
+        <AdminPagination
+          currentPage={safePage}
+          totalItems={tables.length}
+          pageSize={pageSize}
+          unitLabel="bàn"
+          onPageChange={setCurrentPage}
+          standalone
+        />
         </div>
       )}
 

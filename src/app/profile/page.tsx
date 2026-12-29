@@ -98,7 +98,7 @@ function ProfileContent() {
   useEffect(() => {
     if (activeTab === 'vouchers' && allCoupons.length === 0) {
       setIsLoadingCoupons(true);
-      fetch('/api/coupons')
+      fetch('/api/coupons?active=true')
         .then((r) => r.json())
         .then((d) => {
           if (d.success && Array.isArray(d.data)) setAllCoupons(d.data);

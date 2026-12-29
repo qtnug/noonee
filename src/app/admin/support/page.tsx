@@ -13,9 +13,11 @@ import {
   CiRedo as RefreshCw,
   CiShoppingBasket as ShoppingBag,
   CiCircleChevLeft as ArrowLeft,
+  CiSearch as Search,
 } from 'react-icons/ci';
 import { SupportMessage } from '@/types';
 import { formatDate } from '@/lib/utils';
+import AdminPagination from '@/components/AdminPagination';
 
 /**
  * Component trang quản trị Khiếu nại & Chăm sóc khách hàng.
@@ -28,6 +30,9 @@ export default function AdminSupportPage() {
   const [replyText, setReplyText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'complaints' | 'resolved'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 8;
   // Điều khiển chuyển đổi giữa danh sách và khung chat trên màn hình nhỏ (mobile)
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
 
@@ -107,17 +112,27 @@ export default function AdminSupportPage() {
     }
   };
 
-  // Lọc danh sách nhóm hội thoại theo tab bộ lọc hiện tại (tất cả / có khiếu nại / đã giải quyết)
+  // Lọc danh sách nhóm hội thoại theo tab bộ lọc hiện tại và từ khóa tìm kiếm
   const filteredGroupKeys = groupKeys.filter((key) => {
     const msgs = orderGroups[key];
-    if (filterType === 'complaints') {
-      return msgs.some((m) => m.isComplaint);
-    }
-    if (filterType === 'resolved') {
-      return msgs.every((m) => m.status === 'resolved');
-    }
-    return true;
+    if (filterType === 'complaints' && !msgs.some((m) => m.isComplaint)) return false;
+    if (filterType === 'resolved' && !msgs.every((m) => m.status === 'resolved')) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    if (key.toLowerCase().includes(q)) return true;
+    return msgs.some(
+      (m) =>
+        (m.senderName || '').toLowerCase().includes(q) ||
+        (m.message || '').toLowerCase().includes(q)
+    );
   });
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterType, searchQuery]);
+
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredGroupKeys.length / pageSize)));
+  const paginatedGroupKeys = filteredGroupKeys.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -167,8 +182,20 @@ export default function AdminSupportPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 bg-white rounded-[10px] border border-[#dddddd] overflow-hidden min-h-[520px]">
         {/* Cột trái: Danh sách đơn hàng / khách hàng cần hỗ trợ */}
         <div className={`${mobileView === 'chat' ? 'hidden lg:flex' : 'flex'} lg:col-span-4 border-r border-[#dddddd] flex-col`}>
-          <div className="p-3.5 border-b border-[#dddddd] bg-[#f8fafc] text-[13px] font-semibold text-[#181d26]">
-            Danh sách đơn hàng cần hỗ trợ
+          <div className="p-3.5 border-b border-[#dddddd] bg-[#f8fafc] space-y-2.5">
+            <div className="text-[13px] font-semibold text-[#181d26]">
+              Danh sách đơn hàng cần hỗ trợ ({filteredGroupKeys.length})
+            </div>
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#9297a0] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm mã đơn, tên khách, nội dung..."
+                className="w-full h-8 pl-9 pr-3 text-[12px] bg-white border border-[#dddddd] rounded-[6px] focus:outline-none focus:border-[#A30029]"
+              />
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-[#dddddd]">
@@ -177,7 +204,7 @@ export default function AdminSupportPage() {
                 Chưa có tin nhắn hoặc khiếu nại nào.
               </div>
             ) : (
-              filteredGroupKeys.map((key) => {
+              paginatedGroupKeys.map((key) => {
                 const msgs = orderGroups[key];
                 const lastMsg = msgs[msgs.length - 1];
                 const hasComplaint = msgs.some((m) => m.isComplaint);
@@ -227,6 +254,14 @@ export default function AdminSupportPage() {
               })
             )}
           </div>
+          <AdminPagination
+            currentPage={safePage}
+            totalItems={filteredGroupKeys.length}
+            pageSize={pageSize}
+            unitLabel="hội thoại"
+            onPageChange={setCurrentPage}
+            compact
+          />
         </div>
 
         {/* Cột phải: Khung hiển thị luồng tin nhắn và biểu mẫu phản hồi */}

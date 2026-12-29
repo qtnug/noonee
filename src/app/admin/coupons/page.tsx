@@ -26,6 +26,7 @@ import {
 import { Coupon } from '@/types';
 import { formatVND } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
+import AdminPagination from '@/components/AdminPagination';
 
 /**
  * Component chính của trang Quản lý Kho Voucher & Mã Khuyến Mãi (`/admin/coupons`).
@@ -217,6 +218,14 @@ export default function AdminCouponsPage() {
       (c.badge && c.badge.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery]);
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filteredCoupons.length / pageSize)));
+  const paginatedCoupons = filteredCoupons.slice((safePage - 1) * pageSize, safePage * pageSize);
+
   return (
     <div className="space-y-6">
       {/* Thông báo Toast nổi ở góc trên bên phải */}
@@ -371,7 +380,7 @@ export default function AdminCouponsPage() {
                   </td>
                 </tr>
               ) : (
-                  filteredCoupons.map((c) => {
+                  paginatedCoupons.map((c) => {
                   const used = c.usedCount || 0;
                   const limit = c.usageLimit || 100;
                   const percentUsed = Math.min(100, Math.round((used / limit) * 100));
@@ -511,6 +520,13 @@ export default function AdminCouponsPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          currentPage={safePage}
+          totalItems={filteredCoupons.length}
+          pageSize={pageSize}
+          unitLabel="voucher"
+          onPageChange={setCurrentPage}
+        />
       </div>
 
       {/* Modal Tạo Mã Giảm Giá Mới */}
